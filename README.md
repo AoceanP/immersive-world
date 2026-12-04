@@ -1,0 +1,99 @@
+# Immersive World
+
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows and fireflies blink over swamps. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+
+Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
+
+![Every ground](docs/images/grounds.png)
+
+## What the ground does
+
+| Ground | When you walk | Marks |
+|---|---|---|
+| Grass | Green flecks tumble up | None |
+| Sand | Grains and a soft tan puff | Footprints that fade |
+| Dirt and paths | A brown dust puff and a few grains | None |
+| Snow | A cold powder puff | Footprints that fade |
+| Stone and cobbles | A few grey bits of grit | None |
+| Wood (bridges, docks, floors) | Quiet when walking, a faint puff when running | None |
+| Shallow water | Droplets splash up | A ripple ring where you stepped |
+| Carpet, lava and anything unknown | Nothing | None |
+
+Running kicks up about twice as much as walking.
+
+- **Shore ripples:** walking along the water's edge sends small ripples across the water beside you.
+- **Arrival dust:** when you teleport, a ring of whatever ground you land on puffs out around you. Land in water and it ripples.
+- **Whose steps:** by default only your own steps make effects. You can turn on other players, or other players and NPCs, as well. They get smaller effects and never do shore ripples or arrivals.
+
+## Ambience
+
+The plugin looks at the ground around you every game tick and picks the weather from it.
+
+- **Snowfall:** when about a third of the ground near you is snow, flakes drift down and sway.
+- **Sand wisps:** on open sand, streaks of sand blow across the ground. Beaches don't count: with water nearby, there are no wisps.
+- **Pollen:** pale motes float slowly over grassland.
+- **Embers:** sparks rise and flicker over lava near you.
+- **Water glints:** little crosses of light twinkle on water near you.
+- **Falling ash:** near a lot of lava, grey ash drifts down.
+- **Cold breath:** on snowy ground your breath puffs out in front of you every few seconds.
+- **Indoor dust:** inside buildings, tiny specks of dust hang in the air.
+
+![Ambience](docs/images/ambience.png)
+
+## Living world
+
+The plugin also looks at the objects near you every game tick: trees, fires and fountains.
+
+- **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Dead trees and stumps stay bare.
+- **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet.
+- **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
+- **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.
+- **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
+
+When the screen is already busy, the living world waits, so your own footsteps always have room.
+
+![Living world](docs/images/living.png)
+
+## How it reads the ground
+
+Each tile in the game has a floor id, a colour and sometimes a texture. Immersive World reads these the same way the game draws them:
+
+1. **Texture first.** Water, ice, lava, wood and stone textures are known exactly.
+2. **Then the floor ids.** Known floors like paths, cobbles, planks and carpet decide the ground.
+3. **Then the colour.** Most natural ground is a blend of colours with no fixed id, so the colour decides between grass, sand, dirt and snow.
+
+Readings are cached for the whole loaded area, so walking costs almost nothing. Bridges and upstairs floors read the floor you're standing on, not the one below.
+
+## Settings
+
+- **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
+- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
+- **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life (all on)
+- **Look:** Effect size (100%, from 25% to 200%), Footprint time (10 seconds, from 3 to 30)
+- **Debug** (closed by default): Surface grid (off), Grid size (6 tiles)
+
+## Surface grid
+
+Turn on **Surface grid** to see what the plugin thinks each tile near you is. Every tile gets a coloured outline (green for grass, gold for sand, white for snow and so on), and an info box shows the raw data for the tile under you. If a tile is read wrong, stand on it and type `::surface sand` (or whatever it really is). The plugin answers in chat with a `Sample:` line holding the tile's data. Copying that line into an issue makes it easy to fix.
+
+![Surface grid](docs/images/grid.png)
+
+## Fair play
+
+Immersive World only reads what the game already draws: the floor under you and around you, the objects you can see, and where you and others are standing. It never changes the ground, the scene, any player or NPC, menus or input, and it doesn't show anything you can't already see. Effects fade in and out smoothly and never flash.
+
+## Credits
+
+The tile id tables and the grass colour rule were worked out from the open tile data in [117 HD](https://github.com/117HD/RLHD), used under the BSD 2-Clause licence. No code from 117 HD is included.
+
+## Support
+
+These plugins are free and always will be. If one has added something to your game and you'd like to say thanks, you can leave a tip on Ko-fi. Prefer crypto? Add me on Discord: `quantumcat9875`. Tips are never expected, and they don't unlock anything.
+
+<a href="https://ko-fi.com/aoceanp"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_dark.png" alt="Support me on Ko-fi" height="48"></a>
+
+<a href="https://discord.com/users/138443480169971712"><img src="https://img.shields.io/badge/Discord-quantumcat9875-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Add me on Discord: quantumcat9875" height="48"></a>
+
+## Feedback
+
+Open an issue on GitHub. For a tile that's read wrong, include the `Sample:` chat line from `::surface`.

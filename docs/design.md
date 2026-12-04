@@ -1,0 +1,100 @@
+# Immersive World: design
+
+The ground reacts as you move, and the weather follows the ground. Visual only: the plugin reads the floor that
+the game already draws and paints effects over the scene. It never changes the scene, actors, menus or input.
+
+## Scope of 1.0.0
+
+| Feature (config name) | Trigger | Effect |
+|---|---|---|
+| Footsteps | Every 72 local units walked (about two steps a tile) | Per ground: grass flecks, sand grains and dust, dirt dust and grains, snow powder, stone grit, splashes; wood only when running |
+| Footprints | A step on snow or sand | An oval print beside the foot that holds, then fades over Footprint time |
+| Shore ripples | Your step on land next to water | Half the time, a ripple just inside the nearest water tile |
+| Arrival dust | A jump of 3 tiles or more, or the first spot after a load | A ring of the ground's dust and bits; water ripples twice |
+| Whose steps | Other players, or players and NPCs, within 12 tiles | Their steps at 60% size, without arrivals or shore ripples |
+| Snowfall | 35% or more of nearby ground is snow | Flakes fall and sway |
+| Sand wisps | 50% or more sand, and no water nearby | Streaks blow across the ground |
+| Pollen | 55% or more grass | Slow pale motes with a bright core |
+| Embers | Lava tiles nearby | Flickering sparks rise, more with more lava (capped) |
+| Water glints | Water tiles nearby | Cross twinkles on random water tiles (capped) |
+| Falling ash | 8 or more lava tiles nearby | Grey ash drifts down |
+| Cold breath | Snowfall conditions | Every few seconds, puffs from your mouth in the way you face |
+| Indoor dust | 45% or more of nearby tiles are wood or unknown floor | Tiny pale specks hang in the air |
+| Falling leaves | Trees within 10 tiles | Leaves tumble and sway, coloured per tree; dead trees, stumps and patches skipped |
+| Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
+| Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
+| Butterflies | 55% or more grass | Wanderers that snake about and flap |
+| Swamp life | Swamp water (texture 25) nearby | Blinking fireflies and low creeping mist |
+| Surface grid | Debug switch | Outlines each nearby tile in its ground colour; a box with the raw data under you |
+
+## Reading the ground
+
+`Ground` reads a scene tile the way the renderer does:
+
+1. The floor ids come from `scene.getUnderlayIds()` and `getOverlayIds()` at `tile.getRenderLevel()`, so
+   bridges and upstairs floors read what is drawn, not the plane below.
+2. The colour is the tile paint's baked colour (`getSwColor()`), or the first drawn triangle of a tile model.
+3. The texture is the paint's texture, or the first textured triangle of a model.
+
+`Surface.classify()` decides in this order: texture, overlay id, underlay id, then colour. Hidden or empty tiles
+are NONE. The colour rule (`isGrass()`, sand and snow edges) and the id tables were worked out from 117 HD's
+open tile data (BSD 2-Clause). Readings are cached per scene and cleared on every load.
+
+## Reading the scenery
+
+`Scenery` walks the tiles within 10 tiles of you each tick and reads their game objects, walls and decorations. It
+reads the name each object shows now (through impostors), skips words like dead, stump and unlit, and sorts it
+into a tree, fire or fountain, remembering the answer per name. It keeps at most 40 spots of each kind, with a
+height taken from the model. Each
+frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a rate per spot with a cap.
+
+## How a step becomes an effect
+
+- `Walker` turns positions into steps by distance walked, alternating feet, with a smoothed speed for running and
+  a jump check for arrivals. A long frame makes at most one step.
+- `Footsteps` keeps one walker for you and one per nearby player or NPC, reads the ground under each step and
+  plays `Effects.step()`. Your walker skips boats and other moving worlds.
+- `Effects` holds every recipe: which particle kinds, how many, what colour, and which marks.
+- `Ambience` surveys a 15 by 15 tile square every tick, then spawns weather up to 6 tiles from you in each
+  direction, with per-weather accumulators, so a long frame never floods.
+- `WorldOverlay` updates and draws marks, then particles, projected onto the ground each frame.
+
+## Caps and safety
+
+- At most 600 particles and 120 marks; the oldest mark is dropped first. Ambience and the living world stop
+  adding once 420 particles are alive, so footsteps always have room.
+- Every effect draw is wrapped in `guardedDraw()`, which restores the Graphics2D state, both debug overlays
+  catch errors in `render()`, and every event handler runs in `safely()`, so one bad frame can't break the client.
+- All state is cleared on start, stop, load, hop and the login screen.
+
+## Rules it follows
+
+- Jagex third-party rules: only reads what the client already draws. Never input, menus, camera, or hidden
+  information.
+- Plugin Hub: no reflection, no network, no files, log.debug only, Java 11, config keys never renamed after
+  release.
+- Never calls a setter on the scene, tiles, players or NPCs (checked by `ComplianceTest`).
+- Photosensitivity: no flashing; everything fades in and out.
+
+## Files
+
+| File | Job |
+|---|---|
+| `Surface.java` | Pure logic: ground kinds, id and texture tables, colour unpacking and the colour rule. Fully unit tested. |
+| `Ground.java` | Reads a scene tile's ids, colour and texture; caches kinds and swamp flags per scene. |
+| `Walker.java` | Pure logic: positions to steps, feet, running and arrivals. Fully unit tested. |
+| `Effects.java` | The recipe for every step, arrival and shore ripple. |
+| `Footsteps.java` | Walkers for you and others; plays steps and shore ripples. |
+| `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
+| `Scenery.java` | Finds trees, fires and fountains near you by name; spawns leaves, smoke, sparks and mist. |
+| `Marks.java` | Footprints and ripples on the ground, capped and fading. |
+| `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
+| `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
+| `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
+| `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look and Debug sections. |
+| `Particles.java`, `Motion.java`, `Checks.java` | Shared engine, copied from the other Immersive plugins; Particles gains ground and living-world kinds and wander(). |
+
+## Checks before push
+
+Build, tests, hub scan 0, number scan, dev client launch, read-only Sonnet 5.5 max review of comments and style
+(including Allman braces), then demo images.
