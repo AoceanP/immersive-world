@@ -4,8 +4,6 @@ In the base game the ground never reacts to you. Immersive World changes that. G
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
-![Every ground](docs/images/grounds.png)
-
 ## What the ground does
 
 | Ground | When you walk | Marks |
@@ -38,8 +36,6 @@ The plugin looks at the ground around you every game tick and picks the weather 
 - **Cold breath:** on snowy ground your breath puffs out in front of you every few seconds.
 - **Indoor dust:** inside buildings, tiny specks of dust hang in the air.
 
-![Ambience](docs/images/ambience.png)
-
 ## Living world
 
 The plugin also looks at the objects near you every game tick: trees, fires and fountains.
@@ -51,8 +47,6 @@ The plugin also looks at the objects near you every game tick: trees, fires and 
 - **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
 
 When the screen is already busy, the living world waits, so your own footsteps always have room.
-
-![Living world](docs/images/living.png)
 
 ## How it reads the ground
 
@@ -75,8 +69,6 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 ## Surface grid
 
 Turn on **Surface grid** to see what the plugin thinks each tile near you is. Every tile gets a coloured outline (green for grass, gold for sand, white for snow and so on), and an info box shows the raw data for the tile under you. If a tile is read wrong, stand on it and type `::surface sand` (or whatever it really is). The plugin answers in chat with a `Sample:` line holding the tile's data. Copying that line into an issue makes it easy to fix.
-
-![Surface grid](docs/images/grid.png)
 
 ## Fair play
 
