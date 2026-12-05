@@ -68,6 +68,8 @@ class Footsteps
 	private final Client client;
 	private final Ground ground;
 	private final ImmersiveWorldConfig config;
+	/** Keeps other players' steps off in PvP areas. */
+	private final PvpGuard pvpGuard;
 
 	/** Your walker. */
 	private final Walker me = new Walker();
@@ -84,11 +86,12 @@ class Footsteps
 	 * THROWS: Nothing.
 	 */
 	@Inject
-	Footsteps(Client client, Ground ground, ImmersiveWorldConfig config)
+	Footsteps(Client client, Ground ground, ImmersiveWorldConfig config, PvpGuard pvpGuard)
 	{
 		this.client = client;
 		this.ground = ground;
 		this.config = config;
+		this.pvpGuard = pvpGuard;
 	}
 
 	/**
@@ -119,7 +122,8 @@ class Footsteps
 	 * 1. Your position goes to your walker, unless you're on a boat or another moving world; your steps
 	 *    and arrival play.
 	 * 2. With others on, each player (and NPC, for EVERYONE) within OTHERS_RANGE, up to MAX_OTHERS, does the same at
-	 * OTHERS_SIZE, without arrivals or shore ripples. Walkers for anyone no longer near are dropped.
+	 *    OTHERS_SIZE, without arrivals or shore ripples. Walkers for anyone no longer near are dropped.
+	 * 3. In a PvP area (PvpGuard), other players are left out, so their walkers drop; NPCs still count.
 	 * WHY: Called by the overlay every frame.
 	 * PRE: Client thread. dt is seconds; amount is the Effect size (1 is normal).
 	 * POST: Particles and marks may be added.
@@ -147,9 +151,11 @@ class Footsteps
 		}
 		List<Actor> near = new ArrayList<>();
 		List<Long> keys = new ArrayList<>();
+		// Other players' footprints could show where someone went, so they stay off where PvP is possible.
+		boolean playersShown = !pvpGuard.inPvpArea();
 		for (Player other : view.players())
 		{
-			if (other != player && near.size() < MAX_OTHERS && isNear(other, here, view))
+			if (playersShown && other != player && near.size() < MAX_OTHERS && isNear(other, here, view))
 			{
 				near.add(other);
 				keys.add((long) other.getId());

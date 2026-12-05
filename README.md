@@ -21,7 +21,7 @@ Running kicks up about twice as much as walking.
 
 - **Shore ripples:** walking along the water's edge sends small ripples across the water beside you.
 - **Arrival dust:** when you teleport, a ring of whatever ground you land on puffs out around you. Land in water and it ripples.
-- **Whose steps:** by default only your own steps make effects. You can turn on other players, or other players and NPCs, as well. They get smaller effects and never do shore ripples or arrivals.
+- **Whose steps:** by default only your own steps make effects. You can turn on other players, or other players and NPCs, as well. They get smaller effects and never do shore ripples or arrivals. Other players' steps are always off in PvP areas (see Fair play).
 
 ## Ambience
 
@@ -73,6 +73,8 @@ Turn on **Surface grid** to see what the plugin thinks each tile near you is. Ev
 ## Fair play
 
 Immersive World only reads what the game already draws: the floor under you and around you, the objects you can see, and where you and others are standing. It never changes the ground, the scene, any player or NPC, menus or input, and it doesn't show anything you can't already see. Effects fade in and out smoothly and never flash.
+
+In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man Standing and Bounty worlds), other players' footsteps are always off, so they can't show where anyone went. Your own steps, NPC steps, the weather and the living world carry on. This is automatic and has no setting.
 
 ## Credits
 

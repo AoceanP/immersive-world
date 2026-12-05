@@ -200,13 +200,15 @@ public interface ImmersiveWorldConfig extends Config
 	/**
 	 * WHAT: Whose footsteps make effects besides yours.
 	 * FUNCTION: A dropdown, Only me by default.
-	 * WHY: Others' steps make busy places feel alive, but can get noisy.
+	 * WHY: Others' steps make busy places feel alive, but can get noisy. Other players' steps are always off in PvP
+	 * areas, so they can't help anyone in a fight.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: the choice
 	 * THROWS: Nothing.
 	 */
-	@ConfigItem(keyName = "others", name = "Whose steps", description = "Also show other players' or NPCs' steps",
+	@ConfigItem(keyName = "others", name = "Whose steps", description = "Also show other players' or NPCs' steps."
+		+ " Other players' steps are off in PvP areas",
 		section = FOOTSTEPS_SECTION, position = 5)
 	default Others others()
 	{
