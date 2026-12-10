@@ -52,7 +52,10 @@ import java.util.Random;
  */
 final class Particles
 {
-	/** The most particles alive at once, so busy moments and heavy snow can never pile up thousands. */
+	/**
+	 * The most particles alive at once until setLimit() says otherwise, so busy moments and heavy snow can never
+	 * pile up thousands. The Particle quality setting picks the real limit.
+	 */
 	static final int MAX_PARTICLES = 600;
 	/** The longest step update() takes at once, in seconds. */
 	static final double MAX_STEP = 0.1;
@@ -243,6 +246,8 @@ final class Particles
 
 	private final List<Particle> live = new ArrayList<>();
 	private final Random random;
+	/** The most particles alive at once right now. */
+	private int limit = MAX_PARTICLES;
 
 	/**
 	 * WHAT: Makes an empty particle system with its own dice.
@@ -274,8 +279,8 @@ final class Particles
 
 	/**
 	 * WHAT: Whether there's room for another particle.
-	 * FUNCTION: Compares the count with MAX_PARTICLES.
-	 * WHY: burst() and drift() check this before adding, so the screen never holds more than MAX_PARTICLES.
+	 * FUNCTION: Compares the count with the limit.
+	 * WHY: burst() and drift() check this before adding, so the screen never holds more than the limit.
 	 * PRE: Client thread.
 	 * POST: Nothing changes.
 	 * RETURN: true when one more fits
@@ -283,7 +288,35 @@ final class Particles
 	 */
 	boolean hasRoom()
 	{
-		return live.size() < MAX_PARTICLES;
+		return live.size() < limit;
+	}
+
+	/**
+	 * WHAT: Sets the most particles alive at once.
+	 * FUNCTION: Stores the limit. Particles already over a lower limit aren't removed; they just aren't replaced.
+	 * WHY: The Particle quality setting trades looks for speed.
+	 * PRE: Client thread.
+	 * POST: hasRoom() uses the new limit.
+	 * RETURN: Nothing.
+	 * THROWS: IllegalArgumentException if most is less than 1.
+	 */
+	void setLimit(int most)
+	{
+		limit = Checks.atLeast(most, 1, "most");
+	}
+
+	/**
+	 * WHAT: The most particles alive at once right now.
+	 * FUNCTION: Returns the limit.
+	 * WHY: Ambience and scenery keep their share of it, leaving room for footsteps.
+	 * PRE: Client thread.
+	 * POST: Nothing changes.
+	 * RETURN: the limit
+	 * THROWS: Nothing.
+	 */
+	int getLimit()
+	{
+		return limit;
 	}
 
 	/**
@@ -391,10 +424,10 @@ final class Particles
 	 * WHAT: Throws a handful of particles out from one spot, like dust from a footstep.
 	 * FUNCTION: For each particle it picks a random direction around FULL_CIRCLE, then reads the kind's Spray: a
 	 * speed, upward speed and life somewhere in each range, plus its gravity and size. The count is n scaled by
-	 * amount, rounded, and stops at MAX_PARTICLES.
+	 * amount, rounded, and stops at the limit.
 	 * WHY: One call per footstep gives a natural-looking spray, and every kind's tuning lives in its named Spray.
 	 * PRE: Client thread. n is the count at normal size; amount scales it (the Effect size setting); rgb is 0xRRGGBB.
-	 * POST: New particles are added, up to MAX_PARTICLES.
+	 * POST: New particles are added, up to the limit.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if kind is null or has no Spray (drifting and still kinds have their own
 	 * methods); IllegalArgumentException if n is negative or amount isn't a number above 0.

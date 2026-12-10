@@ -30,14 +30,12 @@ import java.awt.Composite;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Paint;
-import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
 import java.awt.Stroke;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
-import java.awt.geom.Point2D;
 import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.Perspective;
@@ -60,6 +58,9 @@ import org.slf4j.LoggerFactory;
  * 3. moves the particles and ages the marks;
  * 4. gathers the walls and objects nearby (Occlusion), then lays each mark flat on the ground in perspective and
  *    draws each particle in its kind's style, skipping anything hidden behind a wall or object.
+ * Soft puffs and lights come from Glow's baked pictures. The Particle quality setting picks the extras: LOW draws
+ * plain soft puffs, MEDIUM adds white-hot lights, glint halos and colours that change with age, and HIGH adds
+ * shadows under leaves and butterflies, spark trails and eight-point glints.
  * Every piece is drawn through guardedDraw(), so one that fails is skipped and the rest still show.
  * WHY: One overlay keeps the frame order right: ground marks under the dust, dust under the snow.
  * PRE: Added by the plugin. Client thread.
@@ -84,11 +85,31 @@ class WorldOverlay extends Overlay
 	private static final int GREEN_SHIFT = 8;
 	/** Keeps one 8-bit colour channel. */
 	private static final int CHANNEL_MASK = 0xFF;
-	/** Where a soft light goes from its centre colour to clear. */
-	private static final float[] CENTRE_TO_EDGE =
-	{
-		0f, 1f
-	};
+
+	// Colours that change with age, from MEDIUM quality up.
+	/** An ember cools to this deep red as it dies. */
+	static final int EMBER_COOLED = 0xB0301A;
+	/** Smoke thins to this pale grey as it spreads. */
+	static final int SMOKE_THINNED = 0xC9C6C0;
+
+	/** A glint's halo radius, as times its arm, and how bright it is, from MEDIUM quality up. */
+	private static final double GLINT_HALO = 1.6;
+	private static final double GLINT_HALO_ALPHA = 0.35;
+
+	// Details, for HIGH quality.
+	/** A shadow's colour, how dark it is right on the ground, and the height where it's gone, in local units. */
+	private static final int SHADOW_COLOUR = 0x000000;
+	private static final double SHADOW_ALPHA = 0.25;
+	private static final double SHADOW_HEIGHT = 400;
+	/** A shadow's half-width as times the particle's size, and its height as a part of its width. */
+	private static final double SHADOW_WIDTH = 1.2;
+	private static final double SHADOW_FLAT = 0.4;
+	/** A spark's trail length, as seconds of its own travel, its line width in pixels, and how solid it is. */
+	private static final double TRAIL_SECONDS = 0.12;
+	private static final float TRAIL_LINE = 1.2f;
+	private static final double TRAIL_ALPHA = 0.5;
+	/** How far along each axis a star glint's diagonal arm reaches, as a part of a straight arm (about 0.7 as long). */
+	private static final double GLINT_DIAGONAL = 0.5;
 
 	// Fading.
 	/** Every particle fades in over this part of its life. */
@@ -121,7 +142,7 @@ class WorldOverlay extends Overlay
 	/** A puff starts at this fraction of its radius and grows by this further fraction over its life. */
 	private static final double DUST_START = 0.6;
 	private static final double DUST_GROW = 0.8;
-	/** How solid dust (and an ember's glow) and powder are at their strongest. */
+	/** How solid dust and powder are at their strongest. */
 	private static final double DUST_ALPHA = 0.4;
 	private static final double POWDER_ALPHA = 0.65;
 	/** The smallest a soft puff is drawn, in pixels. */
@@ -141,8 +162,9 @@ class WorldOverlay extends Overlay
 	/** A mote's halo and core radius, in pixels. */
 	private static final double MOTE_GLOW_RADIUS = 4;
 	private static final double MOTE_CORE_RADIUS = 1.2;
-	/** An ember's glow radius, as times its size. */
+	/** An ember's glow radius, as times its size, and how bright the glow is at most. */
 	private static final double EMBER_GLOW = 3;
+	private static final double EMBER_GLOW_ALPHA = 0.6;
 	/** How fast an ember flickers, in radians per second, and how much of its brightness the flicker takes. */
 	private static final double EMBER_FLICKER_SPEED = 20;
 	private static final double EMBER_FLICKER = 0.4;
@@ -206,6 +228,10 @@ class WorldOverlay extends Overlay
 	private int plane;
 	/** Hides effects behind walls and objects. */
 	private final Occlusion occlusion;
+	/** Paints soft puffs and lights from baked pictures. */
+	private final Glow glow = new Glow();
+	/** This frame's Particle quality. */
+	private ImmersiveWorldConfig.Quality quality = ImmersiveWorldConfig.Quality.HIGH;
 
 	/**
 	 * WHAT: Makes the overlay.
@@ -254,6 +280,7 @@ class WorldOverlay extends Overlay
 	 * 3. Moves particles and ages marks.
 	 * 4. Gathers the walls and objects nearby (Occlusion), then draws marks, then particles, each through
 	 *    guardedDraw(); anything behind a wall or object is skipped.
+	 * The Particle quality sets the particle limit and how much is drawn.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
 	 * POST: Effects have moved and been drawn.
@@ -273,6 +300,8 @@ class WorldOverlay extends Overlay
 			return null;
 		}
 		plane = view.getPlane();
+		quality = config.particleQuality();
+		particles.setLimit(quality.limit);
 		double amount = config.effectSize() / FULL_PERCENT;
 		guardedDraw(g, () -> footsteps.frame(particles, marks, dt, amount));
 		// spotOnTop() catches its own errors, so this can't escape render().
@@ -401,23 +430,22 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
-	 * WHAT: A soft round light or puff: solid at the centre, clear at radius r.
-	 * FUNCTION: Fills circle(x, y, r) with a radial gradient from centre to clear.
-	 * WHY: Dust, powder, smoke, mist, breath, motes, ember glows and fireflies are all soft.
-	 * PRE: Client thread, while rendering. r is more than 0.
-	 * POST: The puff is drawn; g's paint is left changed (guardedDraw() puts it back).
+	 * WHAT: A glowing light with a white-hot heart.
+	 * FUNCTION: From MEDIUM quality up, Glow draws its light picture; at LOW, a plain soft puff.
+	 * WHY: Motes, embers and fireflies should look lit, not painted.
+	 * PRE: Client thread, while rendering. r is in pixels; alpha is 0 to 1.
+	 * POST: The light is drawn; g's settings are as they were.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private static void soft(Graphics2D g, double x, double y, double r, Color centre)
+	private void light(Graphics2D g, double x, double y, double r, int rgb, double alpha)
 	{
-		Color clear = new Color(centre.getRed(), centre.getGreen(), centre.getBlue(), 0);
-		Color[] colours =
+		if (quality.glow)
 		{
-			centre, clear
-		};
-		g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), (float) r, CENTRE_TO_EDGE, colours));
-		g.fill(circle(x, y, r));
+			glow.light(g, x, y, r, rgb, alpha);
+			return;
+		}
+		glow.soft(g, x, y, r, rgb, alpha);
 	}
 
 	/**
@@ -551,23 +579,24 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: Draws one particle in the style of its kind.
-	 * FUNCTION: Projects it, works out its fade, then:
+	 * FUNCTION: Projects it, works out its fade and (from MEDIUM quality up) its colour for its age, draws HIGH
+	 * quality's shadow and spark trail, then:
 	 * - DUST and POWDER: a soft puff that grows, sized in local units so it shrinks with distance;
 	 * - FLECK: a short tumbling blade;
 	 * - GRAIN, GRIT and DROPLET: a small dot;
 	 * - FLAKE: a white dot that sways as it falls;
 	 * - WISP: a faint streak along its travel;
 	 * - MOTE: a soft breathing light;
-	 * - EMBER: a flickering spark with a glow;
-	 * - GLINT: a four-point twinkle;
-	 * - SMOKE, MIST and BREATH: soft puffs that grow as they fade;
+	 * - EMBER: a flickering spark with a glow, cooling to deep red;
+	 * - GLINT: a four-point twinkle, with a soft halo from MEDIUM quality up and eight points at HIGH;
+	 * - SMOKE, MIST and BREATH: soft puffs that grow as they fade (smoke thins to pale grey);
 	 * - LEAF: a swaying oval that spins and flips as it falls;
 	 * - BUTTERFLY: two flapping wings and a body, bobbing as it flies;
 	 * - FIREFLY: a blinking glow.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
-	 * POST: The particle is drawn, unless it's hidden.
+	 * POST: The particle is drawn, unless it's hidden; g's transform is left changed (guardedDraw() puts it back).
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; guardedDraw() catches anything that goes wrong.
 	 */
@@ -580,37 +609,41 @@ class WorldOverlay extends Overlay
 		}
 		double life = p.progress();
 		double alpha = fade(life);
+		int rgb = quality.glow ? tint(p.kind, p.rgb, life) : p.rgb;
 		double x = at.getX();
 		double y = at.getY();
+		if (quality.details)
+		{
+			shadow(g, p, alpha);
+			trail(g, p, x, y, rgb, alpha);
+		}
 		switch (p.kind)
 		{
 			case DUST:
 			case POWDER:
 			{
 				double strength = p.kind == Particles.Kind.DUST ? DUST_ALPHA : POWDER_ALPHA;
-				puff(g, p, x, y, DUST_START, DUST_GROW * Motion.easeOut(life), strength * alpha);
+				puff(g, p, x, y, rgb, DUST_START, DUST_GROW * Motion.easeOut(life), strength * alpha);
 				break;
 			}
 			case SMOKE:
-				puff(g, p, x, y, SMOKE_START, SMOKE_GROW * Motion.easeOut(life), SMOKE_ALPHA * alpha);
+				puff(g, p, x, y, rgb, SMOKE_START, SMOKE_GROW * Motion.easeOut(life), SMOKE_ALPHA * alpha);
 				break;
 			case MIST:
-				puff(g, p, x, y, MIST_START, MIST_GROW * life, MIST_ALPHA * swell(life));
+				puff(g, p, x, y, rgb, MIST_START, MIST_GROW * life, MIST_ALPHA * swell(life));
 				break;
 			case BREATH:
-				puff(g, p, x, y, BREATH_START, BREATH_GROW * Motion.easeOut(life), BREATH_ALPHA * alpha);
+				puff(g, p, x, y, rgb, BREATH_START, BREATH_GROW * Motion.easeOut(life), BREATH_ALPHA * alpha);
 				break;
 			case LEAF:
 			{
 				double sway = LEAF_SWAY_PIXELS * Math.sin(p.age * LEAF_SWAY_SPEED + p.phase);
 				double width = Math.max(LEAF_MIN_WIDTH,
 					p.size * LEAF_WIDTH * Math.abs(Math.cos(p.age * LEAF_FLIP + p.phase)));
-				AffineTransform before = g.getTransform();
 				g.translate(x + sway, y);
 				g.rotate(p.age * LEAF_SPIN + p.phase);
-				g.setColor(colour(p.rgb, alpha));
+				g.setColor(colour(rgb, alpha));
 				g.fill(new Ellipse2D.Double(-p.size, -width / 2, p.size * 2, width));
-				g.setTransform(before);
 				break;
 			}
 			case BUTTERFLY:
@@ -619,7 +652,7 @@ class WorldOverlay extends Overlay
 				double wing = p.size * flap;
 				double height = p.size * WING_HEIGHT;
 				double by = y + BOB_PIXELS * Math.sin(p.age * BOB_SPEED + p.phase);
-				g.setColor(colour(p.rgb, alpha));
+				g.setColor(colour(rgb, alpha));
 				g.fill(new Ellipse2D.Double(x - wing, by - height / 2, wing, height));
 				g.fill(new Ellipse2D.Double(x, by - height / 2, wing, height));
 				g.setColor(colour(BODY_COLOUR, alpha));
@@ -629,9 +662,9 @@ class WorldOverlay extends Overlay
 			case FIREFLY:
 			{
 				double blink = Math.max(0, Math.sin(p.age * BLINK_SPEED + p.phase));
-				double glow = blink * blink * alpha;
-				soft(g, x, y, p.size * FIREFLY_GLOW, colour(p.rgb, glow * FIREFLY_GLOW_ALPHA));
-				g.setColor(colour(p.rgb, glow));
+				double glowing = blink * blink * alpha;
+				light(g, x, y, p.size * FIREFLY_GLOW, rgb, glowing * FIREFLY_GLOW_ALPHA);
+				g.setColor(colour(rgb, glowing));
 				g.fill(circle(x, y, p.size));
 				break;
 			}
@@ -641,20 +674,20 @@ class WorldOverlay extends Overlay
 				double dx = Math.cos(angle) * FLECK_LENGTH / 2;
 				double dy = Math.sin(angle) * FLECK_LENGTH / 2;
 				g.setStroke(new BasicStroke(FLECK_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-				g.setColor(colour(p.rgb, alpha));
+				g.setColor(colour(rgb, alpha));
 				g.draw(new Line2D.Double(x - dx, y - dy, x + dx, y + dy));
 				break;
 			}
 			case GRAIN:
 			case GRIT:
 			case DROPLET:
-				g.setColor(colour(p.rgb, alpha));
+				g.setColor(colour(rgb, alpha));
 				g.fill(circle(x, y, p.size));
 				break;
 			case FLAKE:
 			{
 				double sway = FLAKE_SWAY_PIXELS * Math.sin(p.age * FLAKE_SWAY_SPEED + p.phase);
-				g.setColor(colour(p.rgb, alpha));
+				g.setColor(colour(rgb, alpha));
 				g.fill(circle(x + sway, y, p.size));
 				break;
 			}
@@ -664,36 +697,30 @@ class WorldOverlay extends Overlay
 				if (tail != null)
 				{
 					g.setStroke(new BasicStroke(WISP_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-					g.setColor(colour(p.rgb, WISP_ALPHA * swell(life)));
+					g.setColor(colour(rgb, WISP_ALPHA * swell(life)));
 					g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
 				}
 				break;
 			}
 			case MOTE:
 			{
-				double glow = swell(life);
-				soft(g, x, y, MOTE_GLOW_RADIUS, colour(p.rgb, glow * alpha));
-				g.setColor(colour(p.rgb, glow));
+				double shine = swell(life);
+				light(g, x, y, MOTE_GLOW_RADIUS, rgb, shine * alpha);
+				g.setColor(colour(rgb, shine));
 				g.fill(circle(x, y, MOTE_CORE_RADIUS));
 				break;
 			}
 			case EMBER:
 			{
 				double flicker = 1 - EMBER_FLICKER + EMBER_FLICKER * Math.sin(p.age * EMBER_FLICKER_SPEED + p.phase);
-				soft(g, x, y, p.size * EMBER_GLOW, colour(p.rgb, flicker * alpha * DUST_ALPHA));
-				g.setColor(colour(p.rgb, flicker * alpha));
+				light(g, x, y, p.size * EMBER_GLOW, rgb, flicker * alpha * EMBER_GLOW_ALPHA);
+				g.setColor(colour(rgb, flicker * alpha));
 				g.fill(circle(x, y, p.size));
 				break;
 			}
 			case GLINT:
-			{
-				double arm = GLINT_MIN_ARM + p.size * swell(life);
-				g.setStroke(new BasicStroke(GLINT_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-				g.setColor(colour(p.rgb, swell(life)));
-				g.draw(new Line2D.Double(x - arm, y, x + arm, y));
-				g.draw(new Line2D.Double(x, y - arm, x, y + arm));
+				drawGlint(g, p, x, y, rgb, swell(life));
 				break;
-			}
 			default:
 				// A kind with no drawing yet: draw nothing rather than guess.
 				break;
@@ -701,23 +728,129 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Draws a glint: a four-point twinkle that grows and shrinks once.
+	 * FUNCTION: Draws a cross whose arms grow with shine. From MEDIUM quality up a soft halo glows behind it, and at
+	 * HIGH shorter diagonal arms make it an eight-point star.
+	 * WHY: Light catching on water should sparkle, not just blink.
+	 * PRE: Client thread, while rendering; (x, y) is the glint's spot on screen; shine is 0 to 1.
+	 * POST: The glint is drawn.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawGlint(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double shine)
+	{
+		double arm = GLINT_MIN_ARM + p.size * shine;
+		if (quality.glow)
+		{
+			glow.light(g, x, y, arm * GLINT_HALO, rgb, shine * GLINT_HALO_ALPHA);
+		}
+		g.setStroke(new BasicStroke(GLINT_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.setColor(colour(rgb, shine));
+		g.draw(new Line2D.Double(x - arm, y, x + arm, y));
+		g.draw(new Line2D.Double(x, y - arm, x, y + arm));
+		if (quality.details)
+		{
+			double slant = arm * GLINT_DIAGONAL;
+			g.draw(new Line2D.Double(x - slant, y - slant, x + slant, y + slant));
+			g.draw(new Line2D.Double(x - slant, y + slant, x + slant, y - slant));
+		}
+	}
+
+	/**
+	 * WHAT: Draws a soft shadow on the ground under a falling leaf or a butterfly.
+	 * FUNCTION: Projects the spot on the ground beneath it and fills a flat oval there, SHADOW_WIDTH times its size
+	 * and SHADOW_FLAT as tall, darkest near the ground and gone by SHADOW_HEIGHT. Other kinds get none.
+	 * WHY: A shadow shows how high something is, so it looks part of the world rather than pasted on the screen.
+	 * PRE: Client thread, while rendering; alpha is the particle's fade.
+	 * POST: The shadow is drawn, unless the spot below is off screen or behind a wall.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void shadow(Graphics2D g, Particles.Particle p, double alpha)
+	{
+		if (p.kind != Particles.Kind.LEAF && p.kind != Particles.Kind.BUTTERFLY)
+		{
+			return;
+		}
+		Point below = project(p.x, p.y, 0);
+		if (below == null || occlusion.hides(p.x, p.y, below.getX(), below.getY()))
+		{
+			return;
+		}
+		double width = p.size * SHADOW_WIDTH;
+		double height = width * SHADOW_FLAT;
+		g.setColor(colour(SHADOW_COLOUR, SHADOW_ALPHA * alpha * (1 - Motion.clamp(p.z / SHADOW_HEIGHT))));
+		g.fill(new Ellipse2D.Double(below.getX() - width, below.getY() - height, width + width, height + height));
+	}
+
+	/**
+	 * WHAT: Draws a short glowing trail behind a spark.
+	 * FUNCTION: For an EMBER, projects where it was TRAIL_SECONDS ago and draws a thin line from there to where it is
+	 * now, at TRAIL_ALPHA of its strength. Other kinds get none.
+	 * WHY: Fast sparks leave a streak in the eye; a dot alone looks slow.
+	 * PRE: Client thread, while rendering; (x, y) is the spark's spot on screen.
+	 * POST: The trail is drawn, unless the old spot is off screen.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void trail(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double alpha)
+	{
+		if (p.kind != Particles.Kind.EMBER)
+		{
+			return;
+		}
+		Point was = project(p.x - p.vx * TRAIL_SECONDS, p.y - p.vy * TRAIL_SECONDS, p.z - p.vz * TRAIL_SECONDS);
+		if (was == null)
+		{
+			return;
+		}
+		g.setStroke(new BasicStroke(TRAIL_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.setColor(colour(rgb, alpha * TRAIL_ALPHA));
+		g.draw(new Line2D.Double(was.getX(), was.getY(), x, y));
+	}
+
+	/**
 	 * WHAT: Draws a soft round puff that grows, like dust, smoke, mist or breath.
 	 * FUNCTION: The puff's radius in local units is p.size * (start + grown); projecting a point that far to the
-	 * side gives its radius on screen (at least MIN_PUFF_PIXELS), and soft() draws it at the given strength.
+	 * side gives its radius on screen (at least MIN_PUFF_PIXELS), and Glow draws it at the given strength, whatever
+	 * the Particle quality is.
 	 * WHY: Every puff kind grows the same way and only differs in its numbers.
 	 * PRE: Client thread; g and p aren't null; (x, y) is p's spot on screen.
 	 * POST: One puff is drawn.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void puff(Graphics2D g, Particles.Particle p, double x, double y, double start, double grown,
+	private void puff(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double start, double grown,
 		double strength)
 	{
 		double units = p.size * (start + grown);
 		Point edge = project(p.x + units, p.y, p.z);
 		double r = edge == null ? MIN_PUFF_PIXELS
 			: Math.max(MIN_PUFF_PIXELS, Math.hypot(edge.getX() - x, edge.getY() - y));
-		soft(g, x, y, r, colour(p.rgb, strength));
+		glow.soft(g, x, y, r, rgb, strength);
+	}
+
+	/**
+	 * WHAT: A particle's colour part way through its life.
+	 * FUNCTION: Embers cool from their own colour to EMBER_COOLED by the square of how far through their life they
+	 * are, so they stay hot for most of it; smoke thins to SMOKE_THINNED evenly. Every other kind keeps its colour.
+	 * WHY: Real sparks redden as they cool and smoke pales as it spreads.
+	 * PRE: rgb is 0xRRGGBB; life is 0 to 1.
+	 * POST: Nothing changes.
+	 * RETURN: the colour, 0xRRGGBB
+	 * THROWS: Nothing.
+	 */
+	static int tint(Particles.Kind kind, int rgb, double life)
+	{
+		if (kind == Particles.Kind.EMBER)
+		{
+			return Glow.blend(rgb, EMBER_COOLED, life * life);
+		}
+		if (kind == Particles.Kind.SMOKE)
+		{
+			return Glow.blend(rgb, SMOKE_THINNED, life);
+		}
+		return rgb;
 	}
 
 	/**

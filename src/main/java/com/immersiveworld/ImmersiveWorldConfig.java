@@ -37,7 +37,7 @@ import net.runelite.client.config.Units;
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
  * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath and indoor dust;
  * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies and swamp life;
- * 4. Look: Effect size and how long footprints last;
+ * 4. Look: Effect size, particle quality and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
  * WHY: Every effect can be turned off on its own, so players keep only what they like.
  * PRE: None.
@@ -54,6 +54,10 @@ public interface ImmersiveWorldConfig extends Config
 	int MIN_SIZE = 25;
 	int MAX_SIZE = 200;
 	int DEFAULT_SIZE = 100;
+	/** The most particles alive at once at each Quality. */
+	int LOW_LIMIT = 300;
+	int MEDIUM_LIMIT = 600;
+	int HIGH_LIMIT = 900;
 	/** Footprint time range and default, in seconds. */
 	int MIN_PRINT_SECONDS = 3;
 	int MAX_PRINT_SECONDS = 30;
@@ -110,6 +114,65 @@ public interface ImmersiveWorldConfig extends Config
 		}
 	}
 
+	/**
+	 * WHAT: How fancy particles are drawn, and how many may be alive at once.
+	 * FUNCTION: LOW draws plain soft puffs and allows LOW_LIMIT; MEDIUM adds white-hot lights, glint halos and
+	 * colours that change with age and allows MEDIUM_LIMIT; HIGH adds shadows under leaves and butterflies, spark
+	 * trails and eight-point glints, and allows HIGH_LIMIT.
+	 * WHY: Slower computers can keep the effects without the cost.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	enum Quality
+	{
+		LOW("Low", LOW_LIMIT, false, false),
+		MEDIUM("Medium", MEDIUM_LIMIT, true, false),
+		HIGH("High", HIGH_LIMIT, true, true);
+
+		/** The name shown in the dropdown. */
+		private final String label;
+		/** The most particles alive at once. */
+		final int limit;
+		/** Whether lights glow white-hot, glints have halos and colours change with age. */
+		final boolean glow;
+		/** Whether leaves and butterflies cast shadows, sparks leave trails and glints become eight-point stars. */
+		final boolean details;
+
+		/**
+		 * WHAT: Makes a choice.
+		 * FUNCTION: Stores its label, particle limit and what it draws.
+		 * WHY: Enum constructor.
+		 * PRE: label isn't null; limit is more than 0. details is only set where glow is too.
+		 * POST: Not applicable.
+		 * RETURN: Not applicable.
+		 * THROWS: Nothing.
+		 */
+		Quality(String label, int limit, boolean glow, boolean details)
+		{
+			this.label = label;
+			this.limit = limit;
+			this.glow = glow;
+			this.details = details;
+		}
+
+		/**
+		 * WHAT: The name shown in the dropdown.
+		 * FUNCTION: Returns the label.
+		 * WHY: RuneLite shows toString() in config dropdowns.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: the label
+		 * THROWS: Nothing.
+		 */
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
 	/** Footstep effects. */
 	@ConfigSection(name = "Footsteps", description = "What the ground does when you walk", position = 0)
 	String FOOTSTEPS_SECTION = "footsteps";
@@ -124,7 +187,7 @@ public interface ImmersiveWorldConfig extends Config
 	String LIVING_SECTION = "living";
 
 	/** How it looks. */
-	@ConfigSection(name = "Look", description = "Size and timing", position = 3)
+	@ConfigSection(name = "Look", description = "Size, quality and timing", position = 3)
 	String LOOK_SECTION = "look";
 
 	/** Debug tools. */
@@ -453,10 +516,28 @@ public interface ImmersiveWorldConfig extends Config
 	@Range(min = MIN_PRINT_SECONDS, max = MAX_PRINT_SECONDS)
 	@Units(Units.SECONDS)
 	@ConfigItem(keyName = "footprintSeconds", name = "Footprint time", description = "How long footprints last",
-		section = LOOK_SECTION, position = 2)
+		section = LOOK_SECTION, position = 3)
 	default int footprintSeconds()
 	{
 		return DEFAULT_PRINT_SECONDS;
+	}
+
+	/**
+	 * WHAT: How fancy particles are drawn.
+	 * FUNCTION: A Quality, HIGH by default.
+	 * WHY: Lets slower computers draw plainer particles.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the quality
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "particleQuality", name = "Particle quality",
+		description = "Low: plain and fewer particles. Medium: glowing lights. High: adds shadows, spark trails, star "
+			+ "glints and more particles",
+		section = LOOK_SECTION, position = 2)
+	default Quality particleQuality()
+	{
+		return Quality.HIGH;
 	}
 
 	/**

@@ -265,8 +265,10 @@ class Ambience
 	static final int BREATH_COLOUR = 0xF2F6FF;
 
 	// Room for footsteps.
-	/** Ambience and scenery stop adding particles once this many are alive, so footsteps always have room. */
-	static final int AMBIENT_LIMIT = 420;
+	/** The share of the particle limit that ambience and scenery may fill, so footsteps always have room. */
+	static final double AMBIENT_SHARE = 0.7;
+	/** The ambient limit for a Particles whose limit was never set (MAX_PARTICLES). */
+	static final int AMBIENT_LIMIT = (int) Math.round(Particles.MAX_PARTICLES * AMBIENT_SHARE);
 
 	// The last survey.
 	private double snowShare;
@@ -398,16 +400,16 @@ class Ambience
 
 	/**
 	 * WHAT: Whether ambience may add more particles.
-	 * FUNCTION: Compares the live count with AMBIENT_LIMIT.
+	 * FUNCTION: Compares the live count with AMBIENT_SHARE of the particle limit (AMBIENT_LIMIT by default).
 	 * WHY: Weather and scenery are background; footsteps always get the last of the room.
 	 * PRE: Client thread; particles isn't null.
 	 * POST: Nothing changes.
-	 * RETURN: true while fewer than AMBIENT_LIMIT are alive
+	 * RETURN: true while fewer than that many are alive
 	 * THROWS: Nothing.
 	 */
 	static boolean hasAmbientRoom(Particles particles)
 	{
-		return particles.getLive().size() < AMBIENT_LIMIT;
+		return particles.getLive().size() < Math.round(particles.getLimit() * AMBIENT_SHARE);
 	}
 
 	/**
@@ -524,7 +526,7 @@ class Ambience
 	 * - pollen: pale motes wander and rise;
 	 * - embers: sparks rise from random lava tiles;
 	 * - glints: twinkles on random water tiles.
-	 * Then spawnLiving() adds the living extras. Nothing is added while AMBIENT_LIMIT or more particles are alive.
+	 * Then spawnLiving() adds the living extras. Nothing is added while the ambient share of the limit is full.
 	 * WHY: Called every frame, so the ambience is smooth at any frame rate.
 	 * PRE: Client thread. dt is seconds; amount is the Effect size (1 is normal).
 	 * POST: Particles are added; timers move on.

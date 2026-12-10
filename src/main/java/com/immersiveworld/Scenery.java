@@ -620,7 +620,7 @@ class Scenery
 	 * - leaves: start in the canopy and fall slowly, swaying and tumbling;
 	 * - smoke: soft grey puffs rise from the flame and spread, with sparks shooting up between them;
 	 * - mist: pale puffs hang around the fountain while droplets spatter down.
-	 * Nothing spawns once Ambience.AMBIENT_LIMIT or more particles are alive, so footsteps always have room.
+	 * Nothing spawns once the ambient share of the particle limit is full, so footsteps always have room.
 	 * WHY: Called every frame, so the scenery moves smoothly at any frame rate.
 	 * PRE: Client thread. dt is the frame time in seconds; amount is the Effect size.
 	 * POST: Particles may be added.

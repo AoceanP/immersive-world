@@ -48,6 +48,12 @@ The plugin also looks at the objects near you every game tick: trees, fires and 
 
 When the screen is already busy, the living world waits, so your own footsteps always have room.
 
+## How it looks
+
+Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. On High, falling leaves and butterflies cast shadows on the ground, sparks leave short glowing trails, and water glints become eight-point stars.
+
+**Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, spark trails and star glints, and allows more particles at once.
+
 ## How it reads the ground
 
 Each tile in the game has a floor id, a colour and sometimes a texture. Immersive World reads these the same way the game draws them:
@@ -63,7 +69,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
 - **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life (all on)
-- **Look:** Effect size (100%, from 25% to 200%), Footprint time (10 seconds, from 3 to 30)
+- **Look:** Effect size (100%, from 25% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles)
 
 ## Surface grid

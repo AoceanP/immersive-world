@@ -27,6 +27,18 @@ the game already draws and paints effects over the scene. It never changes the s
 | Swamp life | Swamp water (texture 25) nearby | Blinking fireflies and low creeping mist |
 | Surface grid | Debug switch | Outlines each nearby tile in its ground colour; a box with the raw data under you |
 
+## Look (1.1.0)
+
+| Particle quality | Particle limit | What it draws |
+|---|---|---|
+| Low | 300 | Soft puffs for everything (no white-hot lights or halos); fixed colours |
+| Medium | 600 | Soft puffs and white-hot lights from `Glow`'s baked pictures; glint halos; embers cool to red and smoke pales with age |
+| High (default) | 900 | Medium plus shadows under leaves and butterflies, short trails behind sparks, and eight-point star glints |
+
+`Glow` bakes a 64-pixel picture per colour with a bell-shaped falloff (no hard rim) and stretches it over each
+particle (nearest-pixel scaling, which is quickest), instead of building a gradient for every particle every
+frame, so every quality uses it.
+
 ## Reading the ground
 
 `Ground` reads a scene tile the way the renderer does:
@@ -61,8 +73,9 @@ frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a
 
 ## Caps and safety
 
-- At most 600 particles and 120 marks; the oldest mark is dropped first. Ambience and the living world stop
-  adding once 420 particles are alive, so footsteps always have room.
+- At most 300, 600 or 900 particles (Low, Medium or High Particle quality) and 120 marks; the oldest mark is
+  dropped first. Ambience and the living world stop adding once 70% of the particle limit is alive, so footsteps
+  always have room.
 - Every effect draw is wrapped in `guardedDraw()`, which restores the Graphics2D state, both debug overlays
   catch errors in `render()`, and every event handler runs in `safely()`, so one bad frame can't break the client.
 - All state is cleared on start, stop, load, hop and the login screen.
@@ -90,9 +103,10 @@ frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
 | `Occlusion.java` | Walls' and objects' screen shapes and camera distance each frame; skips effects hidden behind them. |
+| `Glow.java` | Bakes one soft picture per colour (puff or white-hot light), up to 128 cached, and stretches it over each particle. |
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
-| `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look and Debug sections. |
+| `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look (with `Quality`) and Debug sections. |
 | `Particles.java`, `Motion.java`, `Checks.java` | Shared engine, copied from the other Immersive plugins; Particles gains ground and living-world kinds and wander(). |
 
 ## Checks before push
