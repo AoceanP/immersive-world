@@ -429,7 +429,7 @@ final class Particles
 	 * speed, upward speed and life somewhere in each range, plus its gravity and size. The count is n scaled by
 	 * amount, rounded, and stops at the limit.
 	 * WHY: One call per footstep gives a natural-looking spray, and every kind's tuning lives in its named Spray.
-	 * PRE: Client thread. n is the count at normal size; amount scales it (the Effect size setting); rgb is 0xRRGGBB.
+	 * PRE: Client thread. n is the count at normal size; amount scales it (the Particle density); rgb is 0xRRGGBB.
 	 * POST: New particles are added, up to the limit.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if kind is null or has no Spray (drifting and still kinds have their own

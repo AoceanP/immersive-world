@@ -27,16 +27,20 @@ package com.immersiveworld;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import java.awt.Composite;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import net.runelite.api.Perspective;
 import org.junit.Test;
 
 /**
- * WHAT: Tests the 1.1.0 look: the glow painter, the quality limits and colours that age.
+ * WHAT: Tests the look from 1.1.0 on: the glow painter, quality limits, aging colours, leaves, Lens and range.
  * FUNCTION: Paints glows into a picture and checks their shape and cache, fills particles to each quality's limit,
- * and checks embers and smoke change colour as they age.
+ * checks embers and smoke change colour as they age, drops leaves, and checks the Lens scale, the edge fade and how
+ * far the ambience and scenery reach.
  * WHY: These are the parts of the new look that can be checked without a running game.
  * PRE: None; no client is needed.
  * POST: Nothing changes.
@@ -82,6 +86,25 @@ public class LookTest
 	private static final double FADE_TOLERANCE = 0.02;
 	/** Halfway: half the radius for falloff(), half the mix for blend(). */
 	private static final double HALFWAY_POINT = 0.5;
+	/** Lens readings far past either end of the scale's bounds, in pixels per local unit. */
+	private static final double ZOOMED_FAR_IN = 100;
+	private static final double ZOOMED_FAR_OUT = 0.01;
+	/** Twice the range's reach: well past the edge fade. */
+	private static final double PAST_EDGE = 2;
+	/** A full camera turn in the game's camera unit, and a step that samples every quarter and the angles between. */
+	private static final int CAMERA_TURN = 16384;
+	private static final int CAMERA_STEP = 1000;
+	/** Perspective's sine tables are fixed point: this is 1. */
+	private static final double FIXED_ONE = 65536.0;
+	/** How close an angle's sine must be to Perspective's table. */
+	private static final double ANGLE_TOLERANCE = 1e-3;
+	/** A doubled and a halved Particle range, as scales. */
+	private static final double WIDE_RANGE = 2;
+	private static final double NARROW_RANGE = 0.5;
+	/** Where the test player stands, in local units; well inside the scene. */
+	private static final double PLAYER_SPOT = 6400;
+	/** How long the snow test runs, as frames of TEST_FRAME. */
+	private static final int SNOW_FRAMES = 200;
 
 	/**
 	 * WHAT: Glow pictures are solid in the middle, clear at the rim, and lights are white-hot.
@@ -264,6 +287,85 @@ public class LookTest
 		double landedAt = leaf.x;
 		advance(particles, Scenery.LEAF_REST_SECONDS * HALFWAY_POINT * HALFWAY_POINT);
 		assertEquals(landedAt, leaf.x, FLOAT_TOLERANCE);
+	}
+
+	/**
+	 * WHAT: Lens grows and shrinks pixel-tuned kinds within bounds, and weather fades out at the range's edge.
+	 * FUNCTION: Checks lensScale() at the reference, past both bounds and with no reading; which kinds are sized in
+	 * pixels; edgeFade() inside, at the start of the fade, halfway through it, at the edge and past it; and that
+	 * cameraAngle() matches Perspective's own tables all the way round.
+	 * WHY: A runaway scale would make far snow vanish or a near leaf fill the screen; a hard edge shows the square.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void lensAndEdgeFadeStayInBounds()
+	{
+		assertEquals(1, WorldOverlay.lensScale(WorldOverlay.LENS_REFERENCE), FLOAT_TOLERANCE);
+		assertEquals(WorldOverlay.LENS_MAX, WorldOverlay.lensScale(ZOOMED_FAR_IN), FLOAT_TOLERANCE);
+		assertEquals(WorldOverlay.LENS_MIN, WorldOverlay.lensScale(ZOOMED_FAR_OUT), FLOAT_TOLERANCE);
+		assertEquals(1, WorldOverlay.lensScale(0), FLOAT_TOLERANCE);
+		assertEquals(1, WorldOverlay.lensScale(Double.NaN), FLOAT_TOLERANCE);
+		assertTrue(WorldOverlay.sizedInPixels(Particles.Kind.LEAF));
+		assertTrue(WorldOverlay.sizedInPixels(Particles.Kind.GLINT));
+		assertFalse(WorldOverlay.sizedInPixels(Particles.Kind.SMOKE));
+		assertFalse(WorldOverlay.sizedInPixels(Particles.Kind.WISP));
+		assertEquals(1, WorldOverlay.edgeFade(0), FLOAT_TOLERANCE);
+		assertEquals(1, WorldOverlay.edgeFade(WorldOverlay.EDGE_FADE_FROM), FLOAT_TOLERANCE);
+		double middle = (WorldOverlay.EDGE_FADE_FROM + 1) * HALFWAY_POINT;
+		assertEquals(HALFWAY_POINT, WorldOverlay.edgeFade(middle), FLOAT_TOLERANCE);
+		assertEquals(0, WorldOverlay.edgeFade(1), FLOAT_TOLERANCE);
+		assertEquals(0, WorldOverlay.edgeFade(PAST_EDGE), FLOAT_TOLERANCE);
+		for (int yaw = 0; yaw < CAMERA_TURN; yaw += CAMERA_STEP)
+		{
+			double angle = WorldOverlay.cameraAngle(yaw);
+			assertEquals(Perspective.COSINE14[yaw] / FIXED_ONE, Math.cos(angle), ANGLE_TOLERANCE);
+			assertEquals(Perspective.SINE14[yaw] / FIXED_ONE, Math.sin(angle), ANGLE_TOLERANCE);
+		}
+	}
+
+	/**
+	 * WHAT: The Particle range widens the ambience and scenery, and snow fills the wider square.
+	 * FUNCTION: Checks every reach at a doubled and a halved range, that a range of 0 is refused, then snows at the
+	 * doubled range for SNOW_FRAMES and checks every flake stays in the wider square and some pass the normal one.
+	 * WHY: A wider range that only moved the edge, without more particles, would leave the air thin.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void rangeWidensTheWorld()
+	{
+		Ambience ambience = new Ambience();
+		ambience.setRange(WIDE_RANGE);
+		assertEquals(Ambience.SURVEY_RADIUS * (int) WIDE_RANGE, ambience.surveyRadius());
+		assertEquals(Ambience.SPAWN_AREA * WIDE_RANGE, ambience.spawnArea(), FLOAT_TOLERANCE);
+		assertEquals(WIDE_RANGE * WIDE_RANGE, ambience.area(), FLOAT_TOLERANCE);
+		assertEquals(Ambience.MAX_PER_FRAME * (int) (WIDE_RANGE * WIDE_RANGE), ambience.perFrame());
+		Scenery scenery = new Scenery(null);
+		scenery.setRange(NARROW_RANGE);
+		assertEquals(Math.round(Scenery.SCENERY_RADIUS * NARROW_RANGE), scenery.radius());
+		assertThrows(IllegalArgumentException.class, () -> ambience.setRange(0));
+		ambience.set(1, 0, 0, new ArrayList<>(), new ArrayList<>());
+		Ambience.Switches on = new Ambience.Switches();
+		on.snow = true;
+		Particles particles = new Particles(DICE_SEED);
+		boolean pastNormal = false;
+		for (int i = 0; i < SNOW_FRAMES; i++)
+		{
+			ambience.spawn(particles, on, PLAYER_SPOT, PLAYER_SPOT, TEST_FRAME, 1);
+			for (Particles.Particle p : particles.getLive())
+			{
+				double away = Math.max(Math.abs(p.x - PLAYER_SPOT), Math.abs(p.y - PLAYER_SPOT));
+				assertTrue(away <= ambience.spawnArea() + Ambience.FLAKE_DRIFT * SNOW_FRAMES * TEST_FRAME);
+				pastNormal |= away > Ambience.SPAWN_AREA;
+			}
+			particles.update(TEST_FRAME);
+		}
+		assertTrue(pastNormal);
 	}
 
 	/**

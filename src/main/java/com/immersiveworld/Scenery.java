@@ -45,7 +45,7 @@ import net.runelite.api.coords.LocalPoint;
 /**
  * WHAT: The living scenery around you: leaves falling from trees, smoke and sparks from fires, mist at fountains.
  * FUNCTION:
- * 1. refresh() looks at the objects within SCENERY_RADIUS once a game tick, names each one with sourceOf(), and
+ * 1. refresh() looks at the objects within radius() once a game tick, names each one with sourceOf(), and
  *    keeps the trees, fires and fountains as Spots with their centre and top.
  * 2. spawn() runs every frame and adds particles at each source's rate, from a random spot of that source.
  * WHY: The ground makes the world answer your steps; the scenery makes it move on its own. Reading the objects the
@@ -58,7 +58,7 @@ import net.runelite.api.coords.LocalPoint;
 @Singleton
 class Scenery
 {
-	/** How far the scenery survey reaches, in tiles each way. */
+	/** How far the scenery survey reaches at the normal range, in tiles each way. */
 	static final int SCENERY_RADIUS = 10;
 	/** The most spots of one source kept, so a forest doesn't make a huge list. */
 	static final int MAX_SPOTS = 40;
@@ -226,6 +226,8 @@ class Scenery
 	private final List<Spot> trees = new ArrayList<>();
 	private final List<Spot> fires = new ArrayList<>();
 	private final List<Spot> fountains = new ArrayList<>();
+	/** The Particle range as a scale, 1 being normal. */
+	private double range = 1;
 	// Spawn timers: part-particles carried from frame to frame, so slow rates still add up.
 	private double leafDue;
 	private double smokeDue;
@@ -374,7 +376,7 @@ class Scenery
 
 	/**
 	 * WHAT: Sets the survey directly.
-	 * FUNCTION: Sorts the spots into one list per source, keeping at most MAX_SPOTS of each.
+	 * FUNCTION: Sorts the spots into one list per source, keeping at most MAX_SPOTS times area() of each.
 	 * WHY: refresh() uses it, and tests can give spots without a client.
 	 * PRE: None.
 	 * POST: The survey is replaced.
@@ -389,7 +391,7 @@ class Scenery
 		for (Spot spot : Checks.notNull(spots, "spots"))
 		{
 			List<Spot> list = listFor(spot.source);
-			if (list != null && list.size() < MAX_SPOTS)
+			if (list != null && list.size() < MAX_SPOTS * area())
 			{
 				list.add(spot);
 			}
@@ -397,8 +399,64 @@ class Scenery
 	}
 
 	/**
+	 * WHAT: Sets how far the scenery reaches.
+	 * FUNCTION: Stores the scale; radius() and the rate caps in spawn() follow it.
+	 * WHY: The Particle range setting, read once a tick by the plugin, as for Ambience.
+	 * PRE: Client thread.
+	 * POST: The next refresh() and spawn() use the new reach.
+	 * RETURN: Nothing.
+	 * THROWS: IllegalArgumentException if scale isn't a number above 0.
+	 */
+	void setRange(double scale)
+	{
+		range = Checks.above(scale, 0, "scale");
+	}
+
+	/**
+	 * WHAT: How far the survey reaches now, in tiles each way.
+	 * FUNCTION: SCENERY_RADIUS times the range, rounded.
+	 * WHY: A wider range finds trees, fires and fountains further away.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the radius, at least 1
+	 * THROWS: Nothing.
+	 */
+	int radius()
+	{
+		return Math.max(1, (int) Math.round(SCENERY_RADIUS * range));
+	}
+
+	/**
+	 * WHAT: How many times bigger the survey area is than normal.
+	 * FUNCTION: The range squared, as in Ambience.area().
+	 * WHY: Rate caps, spot counts and the per-frame cap grow with it, so a wider range is about as lively.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the area scale
+	 * THROWS: Nothing.
+	 */
+	double area()
+	{
+		return range * range;
+	}
+
+	/**
+	 * WHAT: The most particles one source adds in a single frame now.
+	 * FUNCTION: Ambience.MAX_PER_FRAME times area(), rounded up.
+	 * WHY: A wider range spawns more each second, so it may spawn more each frame too.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the count, at least 1
+	 * THROWS: Nothing.
+	 */
+	int perFrame()
+	{
+		return Math.max(1, (int) Math.ceil(Ambience.MAX_PER_FRAME * area()));
+	}
+
+	/**
 	 * WHAT: Surveys the objects around a scene tile.
-	 * FUNCTION: For every tile within SCENERY_RADIUS on the view's plane, looks at its game objects (once each, from
+	 * FUNCTION: For every tile within radius() on the view's plane, looks at its game objects (once each, from
 	 * their south-west tile), its wall object and its decoration. Each one that sourceOf() names is kept as a Spot
 	 * at its centre, with its model's height as the top (or the source's default), clamped to MIN_TOP..MAX_TOP.
 	 * WHY: Once a tick is plenty; scenery barely changes.
@@ -419,12 +477,13 @@ class Scenery
 			return;
 		}
 		Tile[][] level = tiles[plane];
-		int lowX = Math.max(0, sceneX - SCENERY_RADIUS);
-		int highX = Math.min(level.length - 1, sceneX + SCENERY_RADIUS);
+		int reach = radius();
+		int lowX = Math.max(0, sceneX - reach);
+		int highX = Math.min(level.length - 1, sceneX + reach);
 		for (int x = lowX; x <= highX; x++)
 		{
-			int lowY = Math.max(0, sceneY - SCENERY_RADIUS);
-			int highY = Math.min(level[x].length - 1, sceneY + SCENERY_RADIUS);
+			int lowY = Math.max(0, sceneY - reach);
+			int highY = Math.min(level[x].length - 1, sceneY + reach);
 			for (int y = lowY; y <= highY; y++)
 			{
 				Tile tile = level[x][y];
@@ -626,7 +685,7 @@ class Scenery
 	 * - mist: pale puffs hang around the fountain while droplets spatter down.
 	 * Nothing spawns once the ambient share of the particle limit is full, so footsteps always have room.
 	 * WHY: Called every frame, so the scenery moves smoothly at any frame rate.
-	 * PRE: Client thread. dt is the frame time in seconds; amount is the Effect size.
+	 * PRE: Client thread. dt is the frame time in seconds; amount is the Particle density.
 	 * POST: Particles may be added.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if particles or on is null.
@@ -645,11 +704,12 @@ class Scenery
 		{
 			return;
 		}
-		for (int i = 0; leafDue >= 1 && i < Ambience.MAX_PER_FRAME; i++, leafDue--)
+		int most = perFrame();
+		for (int i = 0; leafDue >= 1 && i < most; i++, leafDue--)
 		{
 			leaf(particles, pick(particles, trees));
 		}
-		for (int i = 0; smokeDue >= 1 && i < Ambience.MAX_PER_FRAME; i++, smokeDue--)
+		for (int i = 0; smokeDue >= 1 && i < most; i++, smokeDue--)
 		{
 			Spot fire = pick(particles, fires);
 			particles.drift(Particles.Kind.SMOKE, fire.x + near(particles, FLAME_REACH),
@@ -657,7 +717,7 @@ class Scenery
 				near(particles, SMOKE_DRIFT), particles.between(SMOKE_RISE_LOW, SMOKE_RISE_HIGH),
 				particles.between(SMOKE_SHORT, SMOKE_LONG), SMOKE_SIZE, SMOKE_COLOUR);
 		}
-		for (int i = 0; sparkDue >= 1 && i < Ambience.MAX_PER_FRAME; i++, sparkDue--)
+		for (int i = 0; sparkDue >= 1 && i < most; i++, sparkDue--)
 		{
 			Spot fire = pick(particles, fires);
 			particles.drift(Particles.Kind.EMBER, fire.x + near(particles, FLAME_REACH),
@@ -665,7 +725,7 @@ class Scenery
 				near(particles, SPARK_DRIFT), particles.between(SPARK_RISE_LOW, SPARK_RISE_HIGH),
 				particles.between(SPARK_SHORT, SPARK_LONG), SPARK_SIZE, SPARK_COLOUR);
 		}
-		for (int i = 0; mistDue >= 1 && i < Ambience.MAX_PER_FRAME; i++, mistDue--)
+		for (int i = 0; mistDue >= 1 && i < most; i++, mistDue--)
 		{
 			Spot fountain = pick(particles, fountains);
 			particles.drift(Particles.Kind.MIST, fountain.x + near(particles, SPRAY_REACH),
@@ -673,7 +733,7 @@ class Scenery
 				particles.between(MIST_RISE_LOW, MIST_RISE_HIGH), particles.between(MIST_SHORT, MIST_LONG),
 				FOUNTAIN_MIST_SIZE, FOUNTAIN_MIST_COLOUR);
 		}
-		for (int i = 0; dropletDue >= 1 && i < Ambience.MAX_PER_FRAME; i++, dropletDue--)
+		for (int i = 0; dropletDue >= 1 && i < most; i++, dropletDue--)
 		{
 			Spot fountain = pick(particles, fountains);
 			particles.burst(Particles.Kind.DROPLET, fountain.x + near(particles, SPRAY_REACH),
@@ -705,21 +765,21 @@ class Scenery
 	/**
 	 * WHAT: A source's timer after this frame.
 	 * FUNCTION: When the source is on and has spots, adds min(maxRate, spots * perSpot) * scale, holding at most
-	 * Ambience.MAX_PER_FRAME; otherwise drops the timer to 0.
-	 * WHY: The same sum for every source.
+	 * Ambience.MAX_PER_FRAME; otherwise drops the timer to 0. The cap and the hold grow with the range's area.
+	 * WHY: The same sum for every source, and a wider range finds more spots, so it needs a higher cap.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: the new timer
 	 * THROWS: Nothing.
 	 */
-	private static double due(double timer, boolean on, List<Spot> spots, double perSpot, double maxRate,
-		double scale)
+	private double due(double timer, boolean on, List<Spot> spots, double perSpot, double maxRate, double scale)
 	{
 		if (!on || spots.isEmpty())
 		{
 			return 0;
 		}
-		return Math.min(Ambience.MAX_PER_FRAME, timer + Math.min(maxRate, spots.size() * perSpot) * scale);
+		double rate = Math.min(maxRate * area(), spots.size() * perSpot);
+		return Math.min(perFrame(), timer + rate * scale);
 	}
 
 	/**

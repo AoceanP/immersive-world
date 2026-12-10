@@ -77,8 +77,8 @@ class WorldOverlay extends Overlay
 	private static final double NANOS_PER_SECOND = 1e9;
 	/** A fixed seed, so the dice are the same each run (handy for tests and screenshots). */
 	private static final long PARTICLE_SEED = 7;
-	/** A whole 100 percent; the Effect size is divided by it to get a scale, so 100% is 1. */
-	private static final double FULL_PERCENT = 100.0;
+	/** A whole 100 percent; Particle density and range are divided by it to get a scale, so 100% is 1. */
+	static final double FULL_PERCENT = 100.0;
 	/** Fully solid, as an alpha from 0 to 255. */
 	private static final int OPAQUE_ALPHA = 255;
 	/** Bit offsets of red and green in 0xRRGGBB. */
@@ -248,6 +248,22 @@ class WorldOverlay extends Overlay
 	private static final double FIREFLY_POOL_ALPHA = 0.45;
 	/** RuneLite's angle unit: 2048 make a full turn, so one is this many radians. */
 	private static final double ORIENTATION_UNIT = Math.PI / 1024;
+
+	/** The camera's angle unit in radians: unlike your orientation, 16384 of them make a full turn. */
+	private static final double CAMERA_UNIT = Perspective.UNIT14;
+
+	// Lens: things tuned in pixels follow the zoom and how near they are.
+	/** How far to the side, in local units, a second point is projected to measure the zoom (one tile). */
+	private static final double LENS_STEP = Ground.TILE_SIZE;
+	/** Pixels per local unit at which a size tuned in pixels is drawn as tuned: a tile about 45 pixels wide. */
+	static final double LENS_REFERENCE = 0.35;
+	/** The smallest and largest Lens scale, so far specks never vanish and near ones never balloon. */
+	static final double LENS_MIN = 0.6;
+	static final double LENS_MAX = 1.8;
+
+	// Edge fade: weather spread around you fades out near the edge of the Particle range.
+	/** Weather fades out from this part of the range's reach to its edge; kept near the rim so it stays full. */
+	static final double EDGE_FADE_FROM = 0.8;
 	/** How tall you are when the game doesn't say, in local units. */
 	private static final int DEFAULT_HEIGHT = 200;
 
@@ -271,6 +287,14 @@ class WorldOverlay extends Overlay
 	private final Glow glow = new Glow();
 	/** This frame's Particle quality. */
 	private ImmersiveWorldConfig.Quality quality = ImmersiveWorldConfig.Quality.HIGH;
+	/** The camera's turn this frame: a step along (yawCos, yawSin) moves a point across the screen only. */
+	private double yawCos = 1;
+	private double yawSin;
+	/** Where you stand this frame, in local units, for fading weather at the edge of the range. */
+	private double hereX;
+	private double hereY;
+	/** g's transform as a particle starts drawing, so ground patches are drawn in screen space. */
+	private AffineTransform screen = new AffineTransform();
 
 	/**
 	 * WHAT: Makes the overlay.
@@ -380,6 +404,11 @@ class WorldOverlay extends Overlay
 			return null;
 		}
 		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY()));
+		double yaw = cameraAngle(client.getCameraYaw());
+		yawCos = Math.cos(yaw);
+		yawSin = Math.sin(yaw);
+		hereX = here.getX();
+		hereY = here.getY();
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		for (Marks.Mark mark : marks.getLive())
 		{
@@ -619,7 +648,8 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: Draws one particle in the style of its kind.
 	 * FUNCTION: Projects it, works out its fade and (from MEDIUM quality up) its colour for its age, draws HIGH
-	 * quality's shadow and spark trail, then:
+	 * quality's shadow and spark trail, then (kinds sizedInPixels() grown or shrunk by lensScale(), and weather faded
+	 * near the range's edge by edgeFade()):
 	 * - DUST and POWDER: a soft puff that grows, sized in local units so it shrinks with distance;
 	 * - FLECK: a short tumbling blade;
 	 * - GRAIN, GRIT and DROPLET: a small dot;
@@ -646,15 +676,25 @@ class WorldOverlay extends Overlay
 		{
 			return;
 		}
+		screen = g.getTransform();
 		double life = p.progress();
-		double alpha = p.kind == Particles.Kind.LEAF ? leafFade(p) : fade(life);
+		double edge = edgeFade(p);
+		double alpha = (p.kind == Particles.Kind.LEAF ? leafFade(p) : fade(life)) * edge;
 		int rgb = quality.glow ? tint(p.kind, p.rgb, life) : p.rgb;
 		double x = at.getX();
 		double y = at.getY();
+		double scale = sizedInPixels(p.kind) ? lensScale(pixelsPerUnit(p.x, p.y, p.z, at)) : 1;
 		if (quality.details)
 		{
-			shadow(g, p, alpha);
+			shadow(g, p, alpha, scale);
 			trail(g, p, x, y, rgb, alpha);
+		}
+		if (scale != 1)
+		{
+			g.translate(x, y);
+			g.scale(scale, scale);
+			x = 0;
+			y = 0;
 		}
 		switch (p.kind)
 		{
@@ -689,7 +729,7 @@ class WorldOverlay extends Overlay
 				double glowing = blink * blink * alpha;
 				if (quality.details)
 				{
-					onGround(g, p, p.size * FIREFLY_POOL, rgb, glowing * FIREFLY_POOL_ALPHA);
+					onGround(g, p, p.size * FIREFLY_POOL * scale, rgb, glowing * FIREFLY_POOL_ALPHA);
 				}
 				light(g, x, y, p.size * FIREFLY_GLOW, rgb, glowing * FIREFLY_GLOW_ALPHA);
 				g.setColor(colour(rgb, glowing));
@@ -726,7 +766,7 @@ class WorldOverlay extends Overlay
 				if (tail != null)
 				{
 					g.setStroke(new BasicStroke(WISP_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-					g.setColor(colour(rgb, WISP_ALPHA * swell(life)));
+					g.setColor(colour(rgb, WISP_ALPHA * swell(life) * edge));
 					g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
 				}
 				break;
@@ -735,7 +775,7 @@ class WorldOverlay extends Overlay
 			{
 				double shine = swell(life);
 				light(g, x, y, MOTE_GLOW_RADIUS, rgb, shine * alpha);
-				g.setColor(colour(rgb, shine));
+				g.setColor(colour(rgb, shine * edge));
 				g.fill(circle(x, y, MOTE_CORE_RADIUS));
 				break;
 			}
@@ -962,12 +1002,12 @@ class WorldOverlay extends Overlay
 	 * FUNCTION: onGround() draws a dark patch SHADOW_WIDTH times its size across. Other kinds, and leaves lying on
 	 * the ground, get none.
 	 * WHY: A shadow shows how high something is, so it looks part of the world rather than pasted on the screen.
-	 * PRE: Client thread, while rendering; alpha is the particle's fade.
+	 * PRE: Client thread, while rendering; alpha is the particle's fade; scale is its Lens scale.
 	 * POST: The shadow is drawn, unless the spot below is off screen or behind a wall.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void shadow(Graphics2D g, Particles.Particle p, double alpha)
+	private void shadow(Graphics2D g, Particles.Particle p, double alpha, double scale)
 	{
 		if (p.kind != Particles.Kind.LEAF && p.kind != Particles.Kind.BUTTERFLY)
 		{
@@ -977,13 +1017,13 @@ class WorldOverlay extends Overlay
 		{
 			return;
 		}
-		onGround(g, p, p.size * SHADOW_WIDTH, SHADOW_COLOUR, SHADOW_ALPHA * alpha);
+		onGround(g, p, p.size * SHADOW_WIDTH * scale, SHADOW_COLOUR, SHADOW_ALPHA * alpha);
 	}
 
 	/**
 	 * WHAT: Draws a soft patch on the ground under a particle: a shadow, or a firefly's glow.
-	 * FUNCTION: Projects the spot on the ground beneath it and draws a soft puff there, squashed SHADOW_FLAT as tall,
-	 * strongest when the particle is near the ground and gone by SHADOW_HEIGHT.
+	 * FUNCTION: Projects the spot on the ground beneath it and draws a soft puff there in screen space, whatever
+	 * Lens did to g. It's squashed SHADOW_FLAT as tall, strongest near the ground and gone by SHADOW_HEIGHT.
 	 * WHY: Something casting a shadow or light on the ground shows how high it is, so it looks part of the world.
 	 * PRE: Client thread, while rendering; radius is in pixels; strength is 0 to 1.
 	 * POST: The patch is drawn, unless the spot below is off screen or behind a wall; g's transform is as it was.
@@ -998,10 +1038,129 @@ class WorldOverlay extends Overlay
 			return;
 		}
 		AffineTransform before = g.getTransform();
+		g.setTransform(screen);
 		g.translate(below.getX(), below.getY());
 		g.scale(1, SHADOW_FLAT);
 		glow.soft(g, 0, 0, radius, rgb, strength * (1 - Motion.clamp(p.z / SHADOW_HEIGHT)));
 		g.setTransform(before);
+	}
+
+	/**
+	 * WHAT: How many screen pixels one local unit covers at a spot.
+	 * FUNCTION: Projects a point LENS_STEP to the side, along the camera's turn so it moves across the screen only,
+	 * and divides how far it moved across by LENS_STEP.
+	 * WHY: Measuring through the game's own projection follows the zoom, the distance and GPU or CPU drawing alike.
+	 * PRE: Client thread, while rendering; at is the spot's own projection.
+	 * POST: Nothing changes.
+	 * RETURN: pixels per local unit, or 0 when the side point can't be projected
+	 * THROWS: Nothing.
+	 */
+	private double pixelsPerUnit(double x, double y, double z, Point at)
+	{
+		Point side = project(x + LENS_STEP * yawCos, y + LENS_STEP * yawSin, z);
+		return side == null ? 0 : Math.abs(side.getX() - at.getX()) / LENS_STEP;
+	}
+
+	/**
+	 * WHAT: The camera's turn in radians.
+	 * FUNCTION: The game's camera yaw times CAMERA_UNIT, the same unit Perspective uses to project.
+	 * WHY: The camera counts 16384 to a turn where your orientation counts 2048; mixing them up measured Lens in the
+	 * wrong direction whenever the camera wasn't facing north.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the angle in radians
+	 * THROWS: Nothing.
+	 */
+	static double cameraAngle(int yaw)
+	{
+		return yaw * CAMERA_UNIT;
+	}
+
+	/**
+	 * WHAT: How much to grow or shrink something tuned in pixels.
+	 * FUNCTION: pixelsPerUnit divided by LENS_REFERENCE, kept between LENS_MIN and LENS_MAX; 1 when it isn't known.
+	 * WHY: Near specks look bigger and far ones smaller, and zooming in grows them with the world.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the scale, LENS_MIN to LENS_MAX
+	 * THROWS: Nothing.
+	 */
+	static double lensScale(double pixelsPerUnit)
+	{
+		if (!(pixelsPerUnit > 0))
+		{
+			return 1;
+		}
+		return Math.max(LENS_MIN, Math.min(LENS_MAX, pixelsPerUnit / LENS_REFERENCE));
+	}
+
+	/**
+	 * WHAT: Whether a kind's look is tuned in pixels rather than local units.
+	 * FUNCTION: False for the puffs (already sized in local units) and wisps (drawn between two projected spots);
+	 * true for everything else. Kinds that answer false are drawn at their projected spot, unscaled, so don't
+	 * flip one without changing how it's drawn.
+	 * WHY: Only pixel-tuned kinds need Lens to grow and shrink them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when the kind should be scaled by Lens
+	 * THROWS: Nothing.
+	 */
+	static boolean sizedInPixels(Particles.Kind kind)
+	{
+		switch (kind)
+		{
+			case DUST:
+			case POWDER:
+			case SMOKE:
+			case MIST:
+			case BREATH:
+			case WISP:
+				return false;
+			default:
+				return true;
+		}
+	}
+
+	/**
+	 * WHAT: How much a particle fades near the edge of the Particle range.
+	 * FUNCTION: For weather spread around you (flakes, wisps, motes and butterflies), takes its distance from you
+	 * along x or y, whichever is further, as a part of Ambience.spawnArea(), and passes it to edgeFade(double).
+	 * Other kinds don't fade.
+	 * WHY: Weather fills a square around you; fading it out towards the edge hides the square's rim.
+	 * PRE: Client thread, while rendering, after render() noted where you stand.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	private double edgeFade(Particles.Particle p)
+	{
+		switch (p.kind)
+		{
+			case FLAKE:
+			case WISP:
+			case MOTE:
+			case BUTTERFLY:
+			{
+				double away = Math.max(Math.abs(p.x - hereX), Math.abs(p.y - hereY));
+				return edgeFade(away / ambience.spawnArea());
+			}
+			default:
+				return 1;
+		}
+	}
+
+	/**
+	 * WHAT: The edge fade for a distance given as a part of the range's reach.
+	 * FUNCTION: 1 up to EDGE_FADE_FROM, falling evenly to 0 at the edge (1) and staying 0 past it.
+	 * WHY: Kept apart so tests can check it without a client.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	static double edgeFade(double reach)
+	{
+		return 1 - Motion.clamp((reach - EDGE_FADE_FROM) / (1 - EDGE_FADE_FROM));
 	}
 
 	/**

@@ -50,7 +50,9 @@ When the screen is already busy, the living world waits, so your own footsteps a
 
 ## How it looks
 
-Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars.
+Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies and glints grow as you zoom in and look smaller further away, like the world around them.
+
+**Particle range** sets how far from you the weather, wildlife and scenery reach. A wider range adds more particles over the bigger area (up to the Particle quality's limit, so 200% snow is a little thinner on High and more so on Low), and the weather fades out softly towards the edge instead of stopping at a hard line.
 
 **Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, firefly glow on the ground, spark trails and star glints, and allows more particles at once.
 
@@ -69,7 +71,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
 - **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life (all on)
-- **Look:** Effect size (100%, from 25% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
+- **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles)
 
 ## Surface grid

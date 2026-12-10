@@ -39,6 +39,24 @@ the game already draws and paints effects over the scene. It never changes the s
 particle (nearest-pixel scaling, which is quickest), instead of building a radial gradient for every particle every
 frame, so every quality uses it.
 
+## Lens and range (1.3.0)
+
+At every quality, things tuned in pixels (flakes, sparks, grains, leaves, butterflies, fireflies, motes, glints and
+their shadows) are scaled by how many pixels a local unit covers where they are. The overlay projects a second point
+one tile to the side, along the camera's turn so it only moves across the screen, through the game's own projection,
+so the measure follows the zoom, the distance and GPU or CPU drawing alike. 0.35 pixels per unit draws them as tuned;
+the scale is kept between 0.6 and 1.8. Puffs are already sized in local units, and wisps are drawn between two
+projected points, so they're left alone.
+
+**Particle range** (50% to 200%, key `particleRange`) scales the ambience survey (7 tiles), the spawn square (6
+tiles), the scenery survey (10 tiles) and, by the area, every rate cap, the scenery spot cap and the per-frame cap, so
+a wider range is about as full until the ambient share (70% of the quality's limit) is reached. 200% snow wants about
+800 flakes, so High (630) is a little thinner and Low thinner still. Indoor dust keeps its rate, since it comes from
+the roofed tiles found, not the square. Flakes, wisps, motes and butterflies fade out over the last 20% of the spawn
+square, which leaves default weather slightly fainter at its rim than 1.2.0. The camera's yaw is 14-bit (16384 to a
+turn, `Perspective.UNIT14`), unlike your 11-bit orientation. **Particle density** is the old Effect size; its key stays
+`effectSize` so saved settings carry over.
+
 ## Reading the ground
 
 `Ground` reads a scene tile the way the renderer does:

@@ -52,7 +52,7 @@ public class AmbienceTest
 	private static final int FRAME_COUNT = 150;
 	/** Where you stand, in local units. */
 	private static final double PLAYER_SPOT = 6400;
-	/** The Effect size at 100%. */
+	/** The Particle density at 100%. */
 	private static final double NORMAL_SIZE = 1;
 	/** All of the nearby ground. */
 	private static final double FULL_SHARE = 1;

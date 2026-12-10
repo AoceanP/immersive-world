@@ -35,12 +35,14 @@ import net.runelite.api.WorldView;
  * WHAT: The weather around you, chosen by the ground nearby.
  * FUNCTION: Snowfall in snowy places, sand wisps in deserts, pollen and butterflies over grass, embers and ash over
  * lava, glints on water, fireflies and mist over swamps, dust motes indoors and your breath in the cold.
- * 1. refresh() looks at the tiles within SURVEY_RADIUS once a game tick: how much is snow, sand, grass and indoor
+ * 1. refresh() looks at the tiles within surveyRadius() once a game tick: how much is snow, sand, grass and indoor
  *    floor, and where the water, swamp, lava and roofed tiles are.
  * 2. spawn() runs every frame and adds particles at each kind's rate. Snow scales with how much snow is near,
  *    embers and glints with how many lava and water tiles; wisps and pollen keep a steady rate once there's enough
  *    of their ground. It then calls spawnLiving() for ash, butterflies, swamp life and dust.
  * 3. breath() puffs your breath out every few seconds while it's snowy.
+ * 4. setRange() widens or narrows every reach for the Particle range setting. The rates grow with the area, so a
+ *    wider range stays about as full, up to the ambient share of the particle limit.
  * WHY: Footsteps make the ground answer you; ambience makes the place feel alive while you stand still. Basing it on
  * the ground means it follows you anywhere, with no list of places to keep up to date.
  * PRE: Client thread. Positions are local units.
@@ -51,11 +53,11 @@ import net.runelite.api.WorldView;
 @Singleton
 class Ambience
 {
-	/** How far the survey reaches, in tiles each way. */
+	/** How far the survey reaches at the normal range, in tiles each way. */
 	static final int SURVEY_RADIUS = 7;
-	/** How far from you snow, wisps, pollen, ash and butterflies appear, in local units each way (six tiles). */
+	/** How far from you snow, wisps, pollen, ash and butterflies appear at normal range, in local units (6 tiles). */
 	static final double SPAWN_AREA = 6 * Ground.TILE_SIZE;
-	/** The most particles one kind adds in a single frame, so a long frame can't flood the screen. */
+	/** The most particles one kind adds in a single frame at the normal range, so a long frame can't flood. */
 	static final int MAX_PER_FRAME = 8;
 
 	// Snowfall.
@@ -224,8 +226,6 @@ class Ambience
 	// Indoor dust.
 	/** The share of wooden or unknown floor nearby from which dust floats, so you're likely indoors. */
 	static final double INDOOR_SHARE = 0.45;
-	/** How far from you roofed tiles count for dust, in tiles each way: the same reach as SPAWN_AREA. */
-	static final int DUST_RADIUS = (int) (SPAWN_AREA / Ground.TILE_SIZE);
 	/** Dust motes per second indoors. */
 	static final double INDOOR_DUST_RATE = 3;
 	/** Dust mote height range, in local units. */
@@ -294,6 +294,8 @@ class Ambience
 	private double indoorDustDue;
 	// Seconds since your last breath.
 	private double breathTimer;
+	/** The Particle range as a scale, 1 being normal. */
+	private double range = 1;
 	// The wind's direction, in radians.
 	private double wind;
 
@@ -413,11 +415,81 @@ class Ambience
 	}
 
 	/**
+	 * WHAT: Sets how far the ambience reaches.
+	 * FUNCTION: Stores the scale; surveyRadius(), spawnArea(), area() and perFrame() follow it.
+	 * WHY: The Particle range setting, read once a tick by the plugin.
+	 * PRE: Client thread.
+	 * POST: The next refresh() and spawn() use the new reach.
+	 * RETURN: Nothing.
+	 * THROWS: IllegalArgumentException if scale isn't a number above 0.
+	 */
+	void setRange(double scale)
+	{
+		range = Checks.above(scale, 0, "scale");
+	}
+
+	/**
+	 * WHAT: How far the survey reaches now, in tiles each way.
+	 * FUNCTION: SURVEY_RADIUS times the range, rounded.
+	 * WHY: Water, lava and swamp effects come from surveyed tiles, so they reach as far as the range.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the radius, at least 1
+	 * THROWS: Nothing.
+	 */
+	int surveyRadius()
+	{
+		return Math.max(1, (int) Math.round(SURVEY_RADIUS * range));
+	}
+
+	/**
+	 * WHAT: How far from you snow, wisps, pollen, ash and butterflies appear now, in local units each way.
+	 * FUNCTION: SPAWN_AREA times the range.
+	 * WHY: The overlay also fades those particles out towards this edge, so the square they fill has no hard rim.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the reach
+	 * THROWS: Nothing.
+	 */
+	double spawnArea()
+	{
+		return SPAWN_AREA * range;
+	}
+
+	/**
+	 * WHAT: How many times bigger the spawn area is than normal.
+	 * FUNCTION: The range squared.
+	 * WHY: Rates and caps grow with the area, so a wider range is about as full, up to the particle limit.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the area scale
+	 * THROWS: Nothing.
+	 */
+	double area()
+	{
+		return range * range;
+	}
+
+	/**
+	 * WHAT: The most particles one kind adds in a single frame now.
+	 * FUNCTION: MAX_PER_FRAME times area(), rounded up.
+	 * WHY: A wider range spawns more each second, so it may spawn more each frame too.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the count, at least 1
+	 * THROWS: Nothing.
+	 */
+	int perFrame()
+	{
+		return Math.max(1, (int) Math.ceil(MAX_PER_FRAME * area()));
+	}
+
+	/**
 	 * WHAT: Surveys the ground around a scene tile.
-	 * FUNCTION: Reads every tile within SURVEY_RADIUS through ground, counts snow, sand and grass among the tiles that
+	 * FUNCTION: Reads every tile within surveyRadius() through ground, counts snow, sand and grass among the tiles that
 	 * are some kind of ground, and keeps the centres of water, swamp and lava tiles. Wooden and NONE floors count
 	 * towards the indoor share, out of every tile looked at. Tiles the game marks as under a roof, within
-	 * DUST_RADIUS, are kept for indoor dust, carpeted and unknown floors included.
+	 * the reach of spawnArea(), are kept for indoor dust, carpeted and unknown floors included.
 	 * WHY: Once a tick is plenty; the ground doesn't change.
 	 * PRE: Client thread; ground and view aren't null.
 	 * POST: The survey is replaced.
@@ -436,9 +508,11 @@ class Ambience
 		List<double[]> swampTiles = new ArrayList<>();
 		List<double[]> lavaTiles = new ArrayList<>();
 		List<double[]> roofedTiles = new ArrayList<>();
-		for (int dx = -SURVEY_RADIUS; dx <= SURVEY_RADIUS; dx++)
+		int radius = surveyRadius();
+		int dustRadius = (int) (spawnArea() / Ground.TILE_SIZE);
+		for (int dx = -radius; dx <= radius; dx++)
 		{
-			for (int dy = -SURVEY_RADIUS; dy <= SURVEY_RADIUS; dy++)
+			for (int dy = -radius; dy <= radius; dy++)
 			{
 				int x = sceneX + dx;
 				int y = sceneY + dy;
@@ -452,7 +526,7 @@ class Ambience
 				{
 					x * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0, y * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0
 				};
-				if (Math.abs(dx) <= DUST_RADIUS && Math.abs(dy) <= DUST_RADIUS && underRoof(view, x, y))
+				if (Math.abs(dx) <= dustRadius && Math.abs(dy) <= dustRadius && underRoof(view, x, y))
 				{
 					roofedTiles.add(centre);
 				}
@@ -519,16 +593,16 @@ class Ambience
 	/**
 	 * WHAT: Adds this frame's ambience particles around (x, y).
 	 * FUNCTION: For each kind that's on and has enough of its ground nearby, adds rate * amount * step to its timer
-	 * (step is dt capped at Particles.MAX_STEP; snow also times its share) and makes a particle for each whole one,
-	 * up to MAX_PER_FRAME:
-	 * - snow: flakes fall from above anywhere within SPAWN_AREA;
+	 * (step is dt capped at Particles.MAX_STEP; snow also times its share; weather spread over the area also times
+	 * area(), and the per-tile caps grow with it) and makes a particle for each whole one, up to perFrame():
+	 * - snow: flakes fall from above anywhere within spawnArea();
 	 * - wisps: low streaks blow along the wind, which turns slowly (deserts only, not beside water);
 	 * - pollen: pale motes wander and rise;
 	 * - embers: sparks rise from random lava tiles;
 	 * - glints: twinkles on random water tiles.
 	 * Then spawnLiving() adds the living extras. Nothing is added while the ambient share of the limit is full.
 	 * WHY: Called every frame, so the ambience is smooth at any frame rate.
-	 * PRE: Client thread. dt is seconds; amount is the Effect size (1 is normal).
+	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal).
 	 * POST: Particles are added; timers move on.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if particles or on is null.
@@ -543,40 +617,39 @@ class Ambience
 		{
 			return;
 		}
+		double grow = area() * amount * step;
+		int most = perFrame();
 		boolean snowing = on.snow && snowShare >= SNOW_SHARE;
-		snowDue = snowing ? snowDue + SNOW_RATE * snowShare * amount * step : 0;
-		for (int i = 0; snowDue >= 1 && i < MAX_PER_FRAME; i++, snowDue--)
+		snowDue = snowing ? snowDue + SNOW_RATE * snowShare * grow : 0;
+		for (int i = 0; snowDue >= 1 && i < most; i++, snowDue--)
 		{
 			double z = particles.between(FLAKE_LOW, FLAKE_HIGH);
 			double fall = particles.between(FLAKE_FALL_SLOW, FLAKE_FALL_FAST);
-			particles.drift(Particles.Kind.FLAKE, x + particles.between(-SPAWN_AREA, SPAWN_AREA),
-				y + particles.between(-SPAWN_AREA, SPAWN_AREA), z, particles.between(-FLAKE_DRIFT, FLAKE_DRIFT),
-				particles.between(-FLAKE_DRIFT, FLAKE_DRIFT), -fall, z / fall + FLAKE_SPARE_SECONDS, FLAKE_SIZE,
-				FLAKE_COLOUR);
+			particles.drift(Particles.Kind.FLAKE, x + spread(particles), y + spread(particles), z,
+				particles.between(-FLAKE_DRIFT, FLAKE_DRIFT), particles.between(-FLAKE_DRIFT, FLAKE_DRIFT), -fall,
+				z / fall + FLAKE_SPARE_SECONDS, FLAKE_SIZE, FLAKE_COLOUR);
 		}
 		boolean blowing = on.wisps && sandShare >= SAND_SHARE && water.isEmpty();
-		wispDue = blowing ? wispDue + WISP_RATE * amount * step : 0;
-		for (int i = 0; wispDue >= 1 && i < MAX_PER_FRAME; i++, wispDue--)
+		wispDue = blowing ? wispDue + WISP_RATE * grow : 0;
+		for (int i = 0; wispDue >= 1 && i < most; i++, wispDue--)
 		{
 			double speed = particles.between(WISP_SLOW, WISP_FAST);
-			particles.drift(Particles.Kind.WISP, x + particles.between(-SPAWN_AREA, SPAWN_AREA),
-				y + particles.between(-SPAWN_AREA, SPAWN_AREA), particles.between(WISP_LOW, WISP_HIGH),
-				Math.cos(wind) * speed, Math.sin(wind) * speed, 0, particles.between(WISP_SHORT, WISP_LONG), WISP_SIZE,
-				WISP_COLOUR);
+			particles.drift(Particles.Kind.WISP, x + spread(particles), y + spread(particles),
+				particles.between(WISP_LOW, WISP_HIGH), Math.cos(wind) * speed, Math.sin(wind) * speed, 0,
+				particles.between(WISP_SHORT, WISP_LONG), WISP_SIZE, WISP_COLOUR);
 		}
 		boolean blooming = on.pollen && grassShare >= GRASS_SHARE;
-		pollenDue = blooming ? pollenDue + POLLEN_RATE * amount * step : 0;
-		for (int i = 0; pollenDue >= 1 && i < MAX_PER_FRAME; i++, pollenDue--)
+		pollenDue = blooming ? pollenDue + POLLEN_RATE * grow : 0;
+		for (int i = 0; pollenDue >= 1 && i < most; i++, pollenDue--)
 		{
-			particles.drift(Particles.Kind.MOTE, x + particles.between(-SPAWN_AREA, SPAWN_AREA),
-				y + particles.between(-SPAWN_AREA, SPAWN_AREA), particles.between(POLLEN_LOW, POLLEN_HIGH),
-				particles.between(-POLLEN_WANDER, POLLEN_WANDER), particles.between(-POLLEN_WANDER, POLLEN_WANDER),
-				particles.between(POLLEN_RISE_LOW, POLLEN_RISE_HIGH), particles.between(POLLEN_SHORT, POLLEN_LONG),
-				POLLEN_SIZE, POLLEN_COLOUR);
+			particles.drift(Particles.Kind.MOTE, x + spread(particles), y + spread(particles),
+				particles.between(POLLEN_LOW, POLLEN_HIGH), particles.between(-POLLEN_WANDER, POLLEN_WANDER),
+				particles.between(-POLLEN_WANDER, POLLEN_WANDER), particles.between(POLLEN_RISE_LOW, POLLEN_RISE_HIGH),
+				particles.between(POLLEN_SHORT, POLLEN_LONG), POLLEN_SIZE, POLLEN_COLOUR);
 		}
-		double emberRate = Math.min(EMBER_MAX_RATE, lava.size() * EMBERS_PER_TILE);
+		double emberRate = Math.min(EMBER_MAX_RATE * area(), lava.size() * EMBERS_PER_TILE);
 		emberDue = on.embers && !lava.isEmpty() ? emberDue + emberRate * amount * step : 0;
-		for (int i = 0; emberDue >= 1 && i < MAX_PER_FRAME; i++, emberDue--)
+		for (int i = 0; emberDue >= 1 && i < most; i++, emberDue--)
 		{
 			double[] tile = pick(particles, lava);
 			particles.drift(Particles.Kind.EMBER, tile[0] + within(particles), tile[1] + within(particles), 0,
@@ -584,9 +657,9 @@ class Ambience
 				particles.between(EMBER_RISE_LOW, EMBER_RISE_HIGH), particles.between(EMBER_SHORT, EMBER_LONG),
 				EMBER_SIZE, EMBER_COLOUR);
 		}
-		double glintRate = Math.min(GLINT_MAX_RATE, water.size() * GLINTS_PER_TILE);
+		double glintRate = Math.min(GLINT_MAX_RATE * area(), water.size() * GLINTS_PER_TILE);
 		glintDue = on.glints && !water.isEmpty() ? glintDue + glintRate * amount * step : 0;
-		for (int i = 0; glintDue >= 1 && i < MAX_PER_FRAME; i++, glintDue--)
+		for (int i = 0; glintDue >= 1 && i < most; i++, glintDue--)
 		{
 			double[] tile = pick(particles, water);
 			particles.single(Particles.Kind.GLINT, tile[0] + within(particles), tile[1] + within(particles),
@@ -605,16 +678,18 @@ class Ambience
 	 * - dust: warm motes hang in the air over roofed tiles near you, when INDOOR_SHARE or more of the tiles near
 	 *   you are wood or unknown.
 	 * WHY: Keeps spawn() readable; these are the living extras on top of the weather.
-	 * PRE: Client thread. step is the capped frame time in seconds; amount is the Effect size.
+	 * PRE: Client thread. step is the capped frame time in seconds; amount is the Particle density.
 	 * POST: Particles may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
 	private void spawnLiving(Particles particles, Switches on, double x, double y, double step, double amount)
 	{
+		double grow = area() * amount * step;
+		int most = perFrame();
 		boolean ashing = on.ash && lava.size() >= ASH_LAVA_TILES;
-		ashDue = ashing ? ashDue + ASH_RATE * amount * step : 0;
-		for (int i = 0; ashDue >= 1 && i < MAX_PER_FRAME; i++, ashDue--)
+		ashDue = ashing ? ashDue + ASH_RATE * grow : 0;
+		for (int i = 0; ashDue >= 1 && i < most; i++, ashDue--)
 		{
 			double z = particles.between(FLAKE_LOW, FLAKE_HIGH);
 			double fall = particles.between(ASH_FALL_SLOW, ASH_FALL_FAST);
@@ -623,8 +698,8 @@ class Ambience
 				z / fall + FLAKE_SPARE_SECONDS, ASH_SIZE, ASH_COLOUR);
 		}
 		boolean meadow = on.butterflies && grassShare >= GRASS_SHARE;
-		butterflyDue = meadow ? butterflyDue + BUTTERFLY_RATE * amount * step : 0;
-		for (int i = 0; butterflyDue >= 1 && i < MAX_PER_FRAME; i++, butterflyDue--)
+		butterflyDue = meadow ? butterflyDue + BUTTERFLY_RATE * grow : 0;
+		for (int i = 0; butterflyDue >= 1 && i < most; i++, butterflyDue--)
 		{
 			int colour = BUTTERFLY_COLOURS[(int) particles.between(0, BUTTERFLY_COLOURS.length)
 				% BUTTERFLY_COLOURS.length];
@@ -633,9 +708,9 @@ class Ambience
 				particles.between(0, Particles.FULL_CIRCLE), particles.between(BUTTERFLY_SHORT, BUTTERFLY_LONG),
 				BUTTERFLY_SIZE, colour);
 		}
-		double fireflyRate = Math.min(FIREFLY_MAX_RATE, swamp.size() * FIREFLIES_PER_TILE);
+		double fireflyRate = Math.min(FIREFLY_MAX_RATE * area(), swamp.size() * FIREFLIES_PER_TILE);
 		fireflyDue = on.swampLife && !swamp.isEmpty() ? fireflyDue + fireflyRate * amount * step : 0;
-		for (int i = 0; fireflyDue >= 1 && i < MAX_PER_FRAME; i++, fireflyDue--)
+		for (int i = 0; fireflyDue >= 1 && i < most; i++, fireflyDue--)
 		{
 			double[] tile = pick(particles, swamp);
 			particles.wander(Particles.Kind.FIREFLY, tile[0] + within(particles), tile[1] + within(particles),
@@ -643,9 +718,9 @@ class Ambience
 				particles.between(0, Particles.FULL_CIRCLE), particles.between(FIREFLY_SHORT, FIREFLY_LONG),
 				FIREFLY_SIZE, FIREFLY_COLOUR);
 		}
-		double mistRate = Math.min(SWAMP_MIST_MAX_RATE, swamp.size() * SWAMP_MIST_PER_TILE);
+		double mistRate = Math.min(SWAMP_MIST_MAX_RATE * area(), swamp.size() * SWAMP_MIST_PER_TILE);
 		swampMistDue = on.swampLife && !swamp.isEmpty() ? swampMistDue + mistRate * amount * step : 0;
-		for (int i = 0; swampMistDue >= 1 && i < MAX_PER_FRAME; i++, swampMistDue--)
+		for (int i = 0; swampMistDue >= 1 && i < most; i++, swampMistDue--)
 		{
 			double[] tile = pick(particles, swamp);
 			double speed = particles.between(SWAMP_MIST_SLOW, SWAMP_MIST_FAST);
@@ -656,7 +731,7 @@ class Ambience
 		}
 		boolean indoors = on.dust && indoorShare >= INDOOR_SHARE && !roofed.isEmpty();
 		indoorDustDue = indoors ? indoorDustDue + INDOOR_DUST_RATE * amount * step : 0;
-		for (int i = 0; indoorDustDue >= 1 && i < MAX_PER_FRAME; i++, indoorDustDue--)
+		for (int i = 0; indoorDustDue >= 1 && i < most; i++, indoorDustDue--)
 		{
 			double[] tile = pick(particles, roofed);
 			particles.drift(Particles.Kind.MOTE, tile[0] + within(particles), tile[1] + within(particles),
@@ -671,12 +746,12 @@ class Ambience
 	/**
 	 * WHAT: Your breath in the cold: a little white puff every few seconds on snowy ground.
 	 * FUNCTION: While Cold breath is on and the snow share is at least SNOW_SHARE, a timer counts up; every
-	 * BREATH_EVERY seconds it lets out about BREATH_PUFFS puffs (scaled by the Effect size, at least 1) from your mouth
-	 * (MOUTH_HEIGHT of your height, MOUTH_REACH in front of you) that drift forward, fanning out by up to
+	 * BREATH_EVERY seconds it lets out about BREATH_PUFFS puffs (scaled by the Particle density, at least 1) from your
+	 * mouth (MOUTH_HEIGHT of your height, MOUTH_REACH in front of you) that drift forward, fanning out by up to
 	 * BREATH_SPREAD, and rise a little as they fade.
 	 * WHY: Nothing says cold like seeing your breath.
 	 * PRE: Client thread. (x, y) is where you stand and height how tall you are, in local units; facing is the way you
-	 * face in radians, as atan2 of local y over local x; dt is in seconds; amount is the Effect size.
+	 * face in radians, as atan2 of local y over local x; dt is in seconds; amount is the Particle density.
 	 * POST: A few breath particles may be added.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if particles or on is null.
@@ -711,17 +786,18 @@ class Ambience
 	}
 
 	/**
-	 * WHAT: A random offset within SPAWN_AREA either way.
-	 * FUNCTION: particles.between(-SPAWN_AREA, SPAWN_AREA).
+	 * WHAT: A random offset within spawnArea() either way.
+	 * FUNCTION: particles.between(-spawnArea(), spawnArea()).
 	 * WHY: Keeps the spawn lines short.
 	 * PRE: None.
 	 * POST: The dice move on.
 	 * RETURN: the offset
 	 * THROWS: Nothing.
 	 */
-	private static double spread(Particles particles)
+	private double spread(Particles particles)
 	{
-		return particles.between(-SPAWN_AREA, SPAWN_AREA);
+		double reach = spawnArea();
+		return particles.between(-reach, reach);
 	}
 
 	/**

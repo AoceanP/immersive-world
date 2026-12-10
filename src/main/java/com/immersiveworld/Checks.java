@@ -100,7 +100,7 @@ final class Checks
 	 * WHAT: Makes sure a decimal number is a real number and strictly above a floor.
 	 * FUNCTION: It hands value straight back if it's finite and value > floor, and throws otherwise. The !(value >
 	 * floor) form refuses NaN as well.
-	 * WHY: Some values must never be zero, such as the Effect size (0 would quietly draw nothing at all) or a
+	 * WHY: Some values must never be zero, such as the Particle density (0 would quietly draw nothing at all) or a
 	 * particle's life, which other numbers are divided by.
 	 * PRE: name is a short name for the value, for the message.
 	 * POST: Nothing changes.

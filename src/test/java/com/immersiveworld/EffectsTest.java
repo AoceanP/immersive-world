@@ -41,7 +41,7 @@ public class EffectsTest
 {
 	/** The dice seed, so every run sprays the same. */
 	private static final long DICE_SEED = 3;
-	/** The Effect size at 100%. */
+	/** The Particle density at 100%. */
 	private static final double NORMAL_SIZE = 1;
 	/** Footprints on, for ten seconds. */
 	private static final double PRINT_SECONDS = 10;

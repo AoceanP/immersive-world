@@ -152,7 +152,7 @@ final class Effects
 	 * Running multiplies the counts by RUN_MORE (wood has one count, running only). With puffs off, only the
 	 * footprint and ripple are left.
 	 * WHY: This is the main effect: each ground answers a step in its own way.
-	 * PRE: Client thread. amount is the Effect size (1 is normal); printSeconds is how long footprints last, or 0
+	 * PRE: Client thread. amount is the Particle density (1 is normal); printSeconds is how long footprints last, or 0
 	 * for none; puffs says whether particles are on.
 	 * POST: Particles and maybe a mark are added.
 	 * RETURN: Nothing.
@@ -267,7 +267,7 @@ final class Effects
 	 * - WATER: droplets and two ripples;
 	 * - LAVA and NONE: nothing.
 	 * WHY: Teleports are a moment; the ground should notice you landing.
-	 * PRE: Client thread. amount is the Effect size.
+	 * PRE: Client thread. amount is the Particle density.
 	 * POST: Particles and maybe marks are added.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if any object argument is null; IllegalArgumentException if amount isn't above 0.
@@ -320,7 +320,7 @@ final class Effects
 	 * FUNCTION: Spaces ARRIVAL_DUSTS puffs (scaled by amount) evenly round a circle, nudges each by up to
 	 * RING_JITTER, and sends it outward at RING_SLOW to RING_FAST while it rises a little and fades.
 	 * WHY: burst() throws puffs in random directions at step speed, which makes a blob; a landing reads as a ring.
-	 * PRE: Client thread. kind is DUST or POWDER; amount is the Effect size.
+	 * PRE: Client thread. kind is DUST or POWDER; amount is the Particle density.
 	 * POST: Up to ARRIVAL_DUSTS * amount puffs are added, fewer if the cap is hit.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.

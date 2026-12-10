@@ -222,9 +222,10 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: Surveys the ground and scenery around you, and logs new floors when debugging.
-	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing); Ambience.refresh() counts the ground around
-	 * it and Scenery.refresh() finds the trees, fires and fountains. With the debug grid on, the tile under you is
-	 * logged once per new floor mix.
+	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing) and passes the Particle range, kept within its
+	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
+	 * ground around it and Scenery.refresh() finds the trees, fires and fountains. With the debug grid on, the tile
+	 * under you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
 	 * POST: The ambience and scenery surveys are fresh.
@@ -245,6 +246,11 @@ public class ImmersiveWorldPlugin extends Plugin
 				scenery.clear();
 				return;
 			}
+			int percent = Math.max(ImmersiveWorldConfig.MIN_RANGE,
+				Math.min(ImmersiveWorldConfig.MAX_RANGE, config.particleRange()));
+			double range = percent / WorldOverlay.FULL_PERCENT;
+			ambience.setRange(range);
+			scenery.setRange(range);
 			ambience.refresh(ground, view, here.getSceneX(), here.getSceneY());
 			scenery.refresh(view, here.getSceneX(), here.getSceneY());
 			if (config.surfaceGrid())
@@ -283,8 +289,7 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: The search behind spotOnTop(), without the guard.
-	 * FUNCTION: Your own location on the main map; on a boat, the location of the world entity whose world view
-	 * holds you.
+	 * FUNCTION: Your own location on the main map; on a boat, the location of the world entity whose view holds you.
 	 * WHY: Kept apart so spotOnTop() can catch anything the client throws.
 	 * PRE: Client thread; player and view aren't null.
 	 * POST: Nothing changes.

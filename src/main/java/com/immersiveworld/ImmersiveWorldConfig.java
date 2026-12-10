@@ -37,7 +37,7 @@ import net.runelite.client.config.Units;
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
  * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath and indoor dust;
  * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies and swamp life;
- * 4. Look: Effect size, particle quality and how long footprints last;
+ * 4. Look: particle density, range and quality, and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
  * WHY: Every effect can be turned off on its own, so players keep only what they like.
  * PRE: None.
@@ -50,10 +50,14 @@ public interface ImmersiveWorldConfig extends Config
 {
 	/** The config group name. */
 	String CONFIG_GROUP = "immersiveworld";
-	/** Effect size range and default, as a percentage. */
+	/** Particle density range and default, as a percentage. */
 	int MIN_SIZE = 25;
 	int MAX_SIZE = 200;
 	int DEFAULT_SIZE = 100;
+	/** Particle range limits and default, as a percentage of the normal reach. */
+	int MIN_RANGE = 50;
+	int MAX_RANGE = 200;
+	int DEFAULT_RANGE = 100;
 	/** The most particles alive at once at each Quality. */
 	int LOW_LIMIT = 300;
 	int MEDIUM_LIMIT = 600;
@@ -190,7 +194,7 @@ public interface ImmersiveWorldConfig extends Config
 	String LIVING_SECTION = "living";
 
 	/** How it looks. */
-	@ConfigSection(name = "Look", description = "Size, quality and timing", position = 3)
+	@ConfigSection(name = "Look", description = "Density, range, quality and timing", position = 3)
 	String LOOK_SECTION = "look";
 
 	/** Debug tools. */
@@ -490,8 +494,9 @@ public interface ImmersiveWorldConfig extends Config
 	}
 
 	/**
-	 * WHAT: How big and busy every effect is.
-	 * FUNCTION: A percentage, MIN_SIZE to MAX_SIZE, 100 by default.
+	 * WHAT: How many particles every effect makes.
+	 * FUNCTION: A percentage, MIN_SIZE to MAX_SIZE, 100 by default. Its key stays "effectSize", so saved settings
+	 * carry over from when it was called Effect size.
 	 * WHY: Some like it subtle, some like it lively.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -500,11 +505,31 @@ public interface ImmersiveWorldConfig extends Config
 	 */
 	@Range(min = MIN_SIZE, max = MAX_SIZE)
 	@Units(Units.PERCENT)
-	@ConfigItem(keyName = "effectSize", name = "Effect size", description = "How many particles each effect makes",
-		section = LOOK_SECTION, position = 1)
+	@ConfigItem(keyName = "effectSize", name = "Particle density",
+		description = "How many particles each effect makes", section = LOOK_SECTION, position = 1)
 	default int effectSize()
 	{
 		return DEFAULT_SIZE;
+	}
+
+	/**
+	 * WHAT: How far from you the weather, wildlife and scenery reach.
+	 * FUNCTION: A percentage of the normal reach, MIN_RANGE to MAX_RANGE, 100 by default. Wider ranges also make
+	 * more particles over the bigger area, up to the Particle quality's limit; they fade out towards the edge.
+	 * WHY: Snow, pollen and butterflies only filled a small square around you; some want them to reach further.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the percentage
+	 * THROWS: Nothing.
+	 */
+	@Range(min = MIN_RANGE, max = MAX_RANGE)
+	@Units(Units.PERCENT)
+	@ConfigItem(keyName = "particleRange", name = "Particle range",
+		description = "How far from you weather, wildlife and scenery effects appear", section = LOOK_SECTION,
+		position = 2)
+	default int particleRange()
+	{
+		return DEFAULT_RANGE;
 	}
 
 	/**
@@ -519,7 +544,7 @@ public interface ImmersiveWorldConfig extends Config
 	@Range(min = MIN_PRINT_SECONDS, max = MAX_PRINT_SECONDS)
 	@Units(Units.SECONDS)
 	@ConfigItem(keyName = "footprintSeconds", name = "Footprint time", description = "How long footprints last",
-		section = LOOK_SECTION, position = 3)
+		section = LOOK_SECTION, position = 4)
 	default int footprintSeconds()
 	{
 		return DEFAULT_PRINT_SECONDS;
@@ -537,7 +562,7 @@ public interface ImmersiveWorldConfig extends Config
 	@ConfigItem(keyName = "particleQuality", name = "Particle quality",
 		description = "Low: plain and fewer particles. Medium: glowing lights. High: adds shadows, ground glow, "
 			+ "spark trails, star glints and more particles",
-		section = LOOK_SECTION, position = 2)
+		section = LOOK_SECTION, position = 3)
 	default Quality particleQuality()
 	{
 		return Quality.HIGH;

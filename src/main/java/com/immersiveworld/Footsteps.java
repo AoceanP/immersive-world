@@ -172,7 +172,7 @@ class Footsteps
 	 *    OTHERS_SIZE, without arrivals or shore ripples. Walkers for anyone no longer near are dropped.
 	 * 3. In a PvP area (PvpGuard), other players are left out, so their walkers drop; NPCs still count.
 	 * WHY: Called by the overlay every frame.
-	 * PRE: Client thread. dt is seconds; amount is the Effect size (1 is normal).
+	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal).
 	 * POST: Particles and marks may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.

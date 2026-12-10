@@ -57,7 +57,7 @@ public class SceneryTest
 	private static final double LONG_LIFE = 1000;
 	/** Where the spots stand, in local units. */
 	private static final double SPOT_PLACE = 6400;
-	/** The Effect size at 100%. */
+	/** The Particle density at 100%. */
 	private static final double NORMAL_SIZE = 1;
 	/** A model height taller than any object, in local units. */
 	private static final int HUGE_MODEL = 5000;
