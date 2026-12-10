@@ -10,16 +10,16 @@ the game already draws and paints effects over the scene. It never changes the s
 | Footsteps | Every 72 local units walked (about two steps a tile) | Per ground: grass flecks, sand grains and dust, dirt dust and grains, snow powder, stone grit, splashes; wood only when running |
 | Footprints | A step on snow or sand | An oval print beside the foot that holds, then fades over Footprint time |
 | Shore ripples | Your step on land next to water | Half the time, a ripple just inside the nearest water tile |
-| Arrival dust | A jump of 3 tiles or more, or the first spot after a load | A ring of the ground's dust and bits; water ripples twice |
+| Arrival dust | A jump of 3 tiles or more, or the first spot after a load; not within 4 ticks of a floor change within 5 tiles or a ladder animation | A ring of the ground's dust and bits; water ripples twice |
 | Whose steps | Other players, or players and NPCs, within 12 tiles | Their steps at 60% size, without arrivals or shore ripples |
 | Snowfall | 35% or more of nearby ground is snow | Flakes fall and sway |
 | Sand wisps | 50% or more sand, and no water nearby | Streaks blow across the ground |
 | Pollen | 55% or more grass | Slow pale motes with a bright core |
 | Embers | Lava tiles nearby | Flickering sparks rise, more with more lava (capped) |
-| Water glints | Water tiles nearby | Cross twinkles on random water tiles (capped) |
+| Water glints | Water tiles nearby, Sailing seas included; centred on your boat while sailing | Cross twinkles on random water tiles (capped) |
 | Falling ash | 8 or more lava tiles nearby | Grey ash drifts down |
 | Cold breath | Snowfall conditions | Every few seconds, puffs from your mouth in the way you face |
-| Indoor dust | 45% or more of nearby tiles are wood or unknown floor | Tiny pale specks hang in the air |
+| Indoor dust | 45% or more of nearby tiles are wood or unknown floor, and roofed tiles within 6 | Tiny pale specks hang over the roofed tiles |
 | Falling leaves | Trees within 10 tiles | Leaves tumble and sway, coloured per tree; dead trees, stumps and patches skipped |
 | Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
 | Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
@@ -89,6 +89,7 @@ frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a
 | `Scenery.java` | Finds trees, fires and fountains near you by name; spawns leaves, smoke, sparks and mist. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
+| `Occlusion.java` | Walls' and objects' screen shapes and camera distance each frame; skips effects hidden behind them. |
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
 | `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look and Debug sections. |

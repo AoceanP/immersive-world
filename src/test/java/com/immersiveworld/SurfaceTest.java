@@ -209,4 +209,27 @@ public class SurfaceTest
 	{
 		return (hue << Surface.HUE_SHIFT) | (saturation << Surface.SATURATION_SHIFT) | lightness;
 	}
+
+	/**
+	 * WHAT: Every sea texture Sailing added counts as water.
+	 * FUNCTION: Classifies the first, a middle and the last of the range and the edge-of-map sea over grass, then the id
+	 * just past the range, which stays grass.
+	 * WHY: Open, deep, stormy and icy seas all need their glints, not just the old still water.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void sailingSeasAreWater()
+	{
+		int green = pack(Surface.GREEN_HUE, STRONG_SATURATION, MID_LIGHTNESS);
+		int middle = (Surface.OCEAN_TEXTURE_FIRST + Surface.OCEAN_TEXTURE_LAST) / 2;
+		assertEquals(Surface.Kind.WATER, Surface.classify(GRASS_UNDERLAY, 0, green, Surface.OCEAN_TEXTURE_FIRST));
+		assertEquals(Surface.Kind.WATER, Surface.classify(GRASS_UNDERLAY, 0, green, middle));
+		assertEquals(Surface.Kind.WATER, Surface.classify(GRASS_UNDERLAY, 0, green, Surface.OCEAN_TEXTURE_LAST));
+		assertEquals(Surface.Kind.WATER, Surface.classify(GRASS_UNDERLAY, 0, green, Surface.OCEAN_EDGE_TEXTURE));
+		int pastSeas = Surface.OCEAN_TEXTURE_LAST + 1;
+		assertEquals(Surface.Kind.GRASS, Surface.classify(GRASS_UNDERLAY, 0, green, pastSeas));
+	}
 }

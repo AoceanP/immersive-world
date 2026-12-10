@@ -59,6 +59,8 @@ public class LifeTest
 	private static final double FULL_SHARE = 1;
 	/** Swamp tiles nearby in the tests: a small marsh. */
 	private static final int SWAMP_TILES = 8;
+	/** Roofed tiles nearby in the tests: a small room. */
+	private static final int ROOFED_TILES = 4;
 	/** How tall you are in the breath tests, in local units. */
 	private static final double PLAYER_HEIGHT = 200;
 	/** Facing east, in radians. */
@@ -73,7 +75,8 @@ public class LifeTest
 	/**
 	 * WHAT: Each living extra comes from its own survey, and only with its switch on.
 	 * FUNCTION: Runs lava, grass, swamp and indoor surveys with every switch on, then again with every switch off.
-	 * WHY: Ash belongs near lava, butterflies over grass, fireflies over swamps and dust indoors.
+	 * An indoor share with no roofed tiles makes no dust.
+	 * WHY: Ash belongs near lava, butterflies over grass, fireflies over swamps and dust indoors, under a roof.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: Nothing.
@@ -87,6 +90,7 @@ public class LifeTest
 		assertEquals(EnumSet.of(Particles.Kind.FIREFLY, Particles.Kind.MIST),
 			run(0, none(), tiles(SWAMP_TILES), 0, on()));
 		assertEquals(EnumSet.of(Particles.Kind.MOTE), run(0, none(), none(), FULL_SHARE, on()));
+		assertTrue(run(0, none(), none(), FULL_SHARE, none(), on()).isEmpty());
 		Ambience.Switches off = new Ambience.Switches();
 		assertTrue(run(FULL_SHARE, tiles(Ambience.ASH_LAVA_TILES), tiles(SWAMP_TILES), FULL_SHARE, off).isEmpty());
 	}
@@ -177,8 +181,8 @@ public class LifeTest
 
 	/**
 	 * WHAT: Runs a survey for FRAME_COUNT frames.
-	 * FUNCTION: Sets the grass share, lava, swamp and indoor share, then spawns and updates each frame, noting every
-	 * kind alive along the way. Snow, sand, water and the five weather switches stay off.
+	 * FUNCTION: Sets the grass share, lava, swamp and indoor share (with ROOFED_TILES roofed tiles), then spawns and
+	 * updates each frame, noting every kind alive. Snow, sand, water and the five weather switches stay off.
 	 * WHY: Shared by the tests.
 	 * PRE: Shares are 0 to 1.
 	 * POST: Nothing changes.
@@ -188,9 +192,24 @@ public class LifeTest
 	private static Set<Particles.Kind> run(double grass, List<double[]> lava, List<double[]> swamp, double indoor,
 		Ambience.Switches on)
 	{
+		return run(grass, lava, swamp, indoor, tiles(ROOFED_TILES), on);
+	}
+
+	/**
+	 * WHAT: Runs the ambience for a while with its own roofed tiles and reports the kinds it made.
+	 * FUNCTION: Like the shorter run(), but the roofed tiles where indoor dust floats are given.
+	 * WHY: Dust needs a roof as well as an indoor share.
+	 * PRE: Shares are 0 to 1; no list is null.
+	 * POST: Nothing changes.
+	 * RETURN: every particle kind seen during the run
+	 * THROWS: Nothing.
+	 */
+	private static Set<Particles.Kind> run(double grass, List<double[]> lava, List<double[]> swamp, double indoor,
+		List<double[]> roofed, Ambience.Switches on)
+	{
 		Ambience ambience = new Ambience();
 		ambience.set(0, 0, grass, none(), lava);
-		ambience.setIndoorsAndSwamp(indoor, swamp);
+		ambience.setIndoorsAndSwamp(indoor, roofed, swamp);
 		Particles particles = new Particles(DICE_SEED);
 		Set<Particles.Kind> seen = EnumSet.noneOf(Particles.Kind.class);
 		for (int i = 0; i < FRAME_COUNT; i++)

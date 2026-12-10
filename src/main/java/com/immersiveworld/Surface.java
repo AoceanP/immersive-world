@@ -50,6 +50,12 @@ final class Surface
 	static final int NO_TEXTURE = -1;
 	/** The texture id of murky swamp water, which is still WATER underfoot but gets fireflies and mist. */
 	static final int SWAMP_TEXTURE = 25;
+	/** The first of the sea textures Sailing added (open, shelf, dropoff, deep, stormy, icy and so on). */
+	static final int OCEAN_TEXTURE_FIRST = 130;
+	/** The last of the sea textures Sailing added. */
+	static final int OCEAN_TEXTURE_LAST = 189;
+	/** The texture of the sea at the edge of the map. */
+	static final int OCEAN_EDGE_TEXTURE = 208;
 	/** The floor id meaning "no floor here". */
 	static final int NO_FLOOR = 0;
 
@@ -173,8 +179,9 @@ final class Surface
 
 	static
 	{
-		// Textures: still and swamp water, ice, lava, wood, stone floors, snow and moss.
-		put(TEXTURE_KINDS, Kind.WATER, 1, 24, SWAMP_TEXTURE);
+		// Textures: still, swamp and sea water, ice, lava, wood, stone floors, snow and moss.
+		put(TEXTURE_KINDS, Kind.WATER, 1, 24, SWAMP_TEXTURE, OCEAN_EDGE_TEXTURE);
+		putRange(TEXTURE_KINDS, Kind.WATER, OCEAN_TEXTURE_FIRST, OCEAN_TEXTURE_LAST);
 		put(TEXTURE_KINDS, Kind.SNOW, 52, 91, 93);
 		put(TEXTURE_KINDS, Kind.LAVA, 31, 56);
 		put(TEXTURE_KINDS, Kind.WOOD, 3, 16, 51);
@@ -225,6 +232,23 @@ final class Surface
 	private static void put(Map<Integer, Kind> table, Kind kind, int... ids)
 	{
 		for (int id : ids)
+		{
+			table.put(id, kind);
+		}
+	}
+
+	/**
+	 * WHAT: Files every id from first to last, inclusive, under one kind.
+	 * FUNCTION: Calls put() for each id in the range.
+	 * WHY: Sailing's sea textures are sixty ids in a row; listing them one by one would be hard to check.
+	 * PRE: first is no more than last.
+	 * POST: Each id in the range maps to kind.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void putRange(Map<Integer, Kind> table, Kind kind, int first, int last)
+	{
+		for (int id = first; id <= last; id++)
 		{
 			table.put(id, kind);
 		}

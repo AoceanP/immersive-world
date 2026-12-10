@@ -38,11 +38,13 @@ import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
 
 /**
  * WHAT: Follows you (and, if chosen, other players and NPCs) every frame and turns walking into footstep effects.
  * FUNCTION: frame() feeds each walker's position to its Walker; each STEP plays Effects.step() for the ground under
- * it, your ARRIVAL plays Effects.arrival(), and your steps beside water start shore ripples.
+ * it, your ARRIVAL plays Effects.arrival() (except right after a climb), and your steps beside water start shore
+ * ripples.
  * WHY: Keeps the per-frame walking logic out of the drawing code, and lets one recipe serve everyone.
  * PRE: Client thread only.
  * POST: Particles and marks are added; walkers are remembered between frames.
@@ -64,6 +66,16 @@ class Footsteps
 	static final double SHORE_INSET = 24;
 	/** Keys for others' walkers: NPC indexes are shifted up so they never clash with player ids. */
 	static final long NPC_KEY = 1L << 32;
+	/** A floor change within this many tiles of where you were is stairs or a ladder, not a teleport. */
+	static final int CLIMB_REACH_TILES = 5;
+	/** How long after a climbing animation or floor step an arrival still counts as the climb, in game ticks. */
+	static final int CLIMB_WAIT_TICKS = 4;
+	/** Your animation while climbing up a ladder. */
+	static final int LADDER_UP_ANIMATION = 828;
+	/** Your animation while climbing down a ladder or trapdoor (it's also kneeling, such as burying bones). */
+	static final int LADDER_DOWN_ANIMATION = 827;
+	/** The tick of your last climbing animation or floor step when there's been none yet. */
+	private static final int NO_CLIMB = Integer.MIN_VALUE / 2;
 
 	private final Client client;
 	private final Ground ground;
@@ -75,6 +87,10 @@ class Footsteps
 	private final Walker me = new Walker();
 	/** Others' walkers, by key. */
 	private final Map<Long, Walker> others = new HashMap<>();
+	/** The tick of your last climbing animation or floor step, or NO_CLIMB. */
+	private int climbTick = NO_CLIMB;
+	/** Where you were last frame, or null before the first. */
+	private WorldPoint lastSpot;
 
 	/**
 	 * WHAT: Makes the footstep follower.
@@ -117,10 +133,41 @@ class Footsteps
 	}
 
 	/**
+	 * WHAT: Whether moving from one spot to another is climbing stairs or a ladder.
+	 * FUNCTION: It is when the floor changed and you stayed within CLIMB_REACH_TILES across the ground.
+	 * WHY: Stairs and short ladders move you to a new floor in a way that looks just like a teleport, but they keep
+	 * you where you were on the map; teleports take you somewhere else.
+	 * PRE: None; either spot may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true for a short move between floors
+	 * THROWS: Nothing.
+	 */
+	static boolean isFloorStep(WorldPoint from, WorldPoint to)
+	{
+		return from != null && to != null && from.getPlane() != to.getPlane()
+			&& Math.abs(from.getX() - to.getX()) <= CLIMB_REACH_TILES
+			&& Math.abs(from.getY() - to.getY()) <= CLIMB_REACH_TILES;
+	}
+
+	/**
+	 * WHAT: Whether an animation is you climbing a ladder.
+	 * FUNCTION: Compares it with LADDER_UP_ANIMATION and LADDER_DOWN_ANIMATION.
+	 * WHY: Ladders into dungeons move you far across the map, so the floor rule alone misses them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true for a climbing animation
+	 * THROWS: Nothing.
+	 */
+	static boolean isClimbAnimation(int animation)
+	{
+		return animation == LADDER_UP_ANIMATION || animation == LADDER_DOWN_ANIMATION;
+	}
+
+	/**
 	 * WHAT: One frame of walking.
 	 * FUNCTION:
 	 * 1. Your position goes to your walker, unless you're on a boat or another moving world; your steps
-	 *    and arrival play.
+	 *    and arrival play, except an arrival right after a climb (unlessClimbing()).
 	 * 2. With others on, each player (and NPC, for EVERYONE) within OTHERS_RANGE, up to MAX_OTHERS, does the same at
 	 *    OTHERS_SIZE, without arrivals or shore ripples. Walkers for anyone no longer near are dropped.
 	 * 3. In a PvP area (PvpGuard), other players are left out, so their walkers drop; NPCs still count.
@@ -141,7 +188,7 @@ class Footsteps
 			return;
 		}
 		LocalPoint here = player.getLocalLocation();
-		play(particles, marks, view, me.update(here.getX(), here.getY(), dt), amount, true);
+		play(particles, marks, view, unlessClimbing(me.update(here.getX(), here.getY(), dt), player), amount, true);
 
 		ImmersiveWorldConfig.Others whose = config.others();
 		if (whose == ImmersiveWorldConfig.Others.OFF)
@@ -180,6 +227,29 @@ class Footsteps
 			Walker walker = others.computeIfAbsent(keys.get(i), key -> new Walker());
 			play(particles, marks, view, walker.update(at.getX(), at.getY(), dt), amount * OTHERS_SIZE, false);
 		}
+	}
+
+	/**
+	 * WHAT: Drops your arrival when it came from climbing.
+	 * FUNCTION: Notes the tick of any climbing animation or floor step (isFloorStep()), then drops an ARRIVAL that
+	 * comes within CLIMB_WAIT_TICKS of one. Your spot is remembered for the next frame.
+	 * WHY: Stairs and ladders shouldn't puff dust like a teleport.
+	 * PRE: Client thread; player isn't null. step may be null.
+	 * POST: Your spot and any climbing animation are remembered.
+	 * RETURN: step, or null when it was a climb's arrival
+	 * THROWS: Nothing.
+	 */
+	private Walker.Step unlessClimbing(Walker.Step step, Player player)
+	{
+		int tick = client.getTickCount();
+		WorldPoint spot = player.getWorldLocation();
+		if (isClimbAnimation(player.getAnimation()) || isFloorStep(lastSpot, spot))
+		{
+			climbTick = tick;
+		}
+		lastSpot = spot;
+		boolean climbed = tick >= climbTick && tick - climbTick <= CLIMB_WAIT_TICKS;
+		return step != null && step.type == Walker.Type.ARRIVAL && climbed ? null : step;
 	}
 
 	/**

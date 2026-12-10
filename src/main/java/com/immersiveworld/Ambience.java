@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import net.runelite.api.Constants;
 import net.runelite.api.WorldView;
 
 /**
@@ -35,7 +36,7 @@ import net.runelite.api.WorldView;
  * FUNCTION: Snowfall in snowy places, sand wisps in deserts, pollen and butterflies over grass, embers and ash over
  * lava, glints on water, fireflies and mist over swamps, dust motes indoors and your breath in the cold.
  * 1. refresh() looks at the tiles within SURVEY_RADIUS once a game tick: how much is snow, sand, grass and indoor
- *    floor, and where the water, swamp and lava tiles are.
+ *    floor, and where the water, swamp, lava and roofed tiles are.
  * 2. spawn() runs every frame and adds particles at each kind's rate. Snow scales with how much snow is near,
  *    embers and glints with how many lava and water tiles; wisps and pollen keep a steady rate once there's enough
  *    of their ground. It then calls spawnLiving() for ash, butterflies, swamp life and dust.
@@ -52,7 +53,7 @@ class Ambience
 {
 	/** How far the survey reaches, in tiles each way. */
 	static final int SURVEY_RADIUS = 7;
-	/** How far from you snow, wisps, pollen, ash, butterflies and dust appear, in local units each way (six tiles). */
+	/** How far from you snow, wisps, pollen, ash and butterflies appear, in local units each way (six tiles). */
 	static final double SPAWN_AREA = 6 * Ground.TILE_SIZE;
 	/** The most particles one kind adds in a single frame, so a long frame can't flood the screen. */
 	static final int MAX_PER_FRAME = 8;
@@ -223,6 +224,8 @@ class Ambience
 	// Indoor dust.
 	/** The share of wooden or unknown floor nearby from which dust floats, so you're likely indoors. */
 	static final double INDOOR_SHARE = 0.45;
+	/** How far from you roofed tiles count for dust, in tiles each way: the same reach as SPAWN_AREA. */
+	static final int DUST_RADIUS = (int) (SPAWN_AREA / Ground.TILE_SIZE);
 	/** Dust motes per second indoors. */
 	static final double INDOOR_DUST_RATE = 3;
 	/** Dust mote height range, in local units. */
@@ -270,6 +273,8 @@ class Ambience
 	private double sandShare;
 	private double grassShare;
 	private double indoorShare;
+	/** Centres of the roofed tiles near you, where indoor dust floats. */
+	private final List<double[]> roofed = new ArrayList<>();
 	private final List<double[]> swamp = new ArrayList<>();
 	private final List<double[]> water = new ArrayList<>();
 	private final List<double[]> lava = new ArrayList<>();
@@ -344,7 +349,7 @@ class Ambience
 		pollenDue = 0;
 		emberDue = 0;
 		glintDue = 0;
-		setIndoorsAndSwamp(0, new ArrayList<>());
+		setIndoorsAndSwamp(0, new ArrayList<>(), new ArrayList<>());
 		ashDue = 0;
 		butterflyDue = 0;
 		fireflyDue = 0;
@@ -374,17 +379,19 @@ class Ambience
 	}
 
 	/**
-	 * WHAT: Sets the indoor share and the swamp tiles directly.
+	 * WHAT: Sets the indoor share, the roofed tiles and the swamp tiles directly.
 	 * FUNCTION: Stores the share and copies the tile centres.
 	 * WHY: refresh() uses it, and tests can give a survey without a client.
 	 * PRE: indoor is 0 to 1; each tile is {x, y} in local units.
 	 * POST: That part of the survey is replaced.
 	 * RETURN: Nothing.
-	 * THROWS: NullPointerException if swampTiles is null.
+	 * THROWS: NullPointerException if roofedTiles or swampTiles is null.
 	 */
-	void setIndoorsAndSwamp(double indoor, List<double[]> swampTiles)
+	void setIndoorsAndSwamp(double indoor, List<double[]> roofedTiles, List<double[]> swampTiles)
 	{
 		indoorShare = Motion.clamp(indoor);
+		roofed.clear();
+		roofed.addAll(Checks.notNull(roofedTiles, "roofedTiles"));
 		swamp.clear();
 		swamp.addAll(Checks.notNull(swampTiles, "swampTiles"));
 	}
@@ -407,7 +414,8 @@ class Ambience
 	 * WHAT: Surveys the ground around a scene tile.
 	 * FUNCTION: Reads every tile within SURVEY_RADIUS through ground, counts snow, sand and grass among the tiles that
 	 * are some kind of ground, and keeps the centres of water, swamp and lava tiles. Wooden and NONE floors count
-	 * towards the indoor share, out of every tile looked at.
+	 * towards the indoor share, out of every tile looked at. Tiles the game marks as under a roof, within
+	 * DUST_RADIUS, are kept for indoor dust, carpeted and unknown floors included.
 	 * WHY: Once a tick is plenty; the ground doesn't change.
 	 * PRE: Client thread; ground and view aren't null.
 	 * POST: The survey is replaced.
@@ -425,6 +433,7 @@ class Ambience
 		List<double[]> waterTiles = new ArrayList<>();
 		List<double[]> swampTiles = new ArrayList<>();
 		List<double[]> lavaTiles = new ArrayList<>();
+		List<double[]> roofedTiles = new ArrayList<>();
 		for (int dx = -SURVEY_RADIUS; dx <= SURVEY_RADIUS; dx++)
 		{
 			for (int dy = -SURVEY_RADIUS; dy <= SURVEY_RADIUS; dy++)
@@ -437,15 +446,19 @@ class Ambience
 				{
 					indoor++;
 				}
+				double[] centre =
+				{
+					x * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0, y * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0
+				};
+				if (Math.abs(dx) <= DUST_RADIUS && Math.abs(dy) <= DUST_RADIUS && underRoof(view, x, y))
+				{
+					roofedTiles.add(centre);
+				}
 				if (kind == Surface.Kind.NONE)
 				{
 					continue;
 				}
 				counted++;
-				double[] centre =
-				{
-					x * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0, y * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0
-				};
 				switch (kind)
 				{
 					case SNOW:
@@ -477,7 +490,28 @@ class Ambience
 		}
 		double total = Math.max(1, counted);
 		set(snow / total, sand / total, grass / total, waterTiles, lavaTiles);
-		setIndoorsAndSwamp(indoor / (double) Math.max(1, looked), swampTiles);
+		setIndoorsAndSwamp(indoor / (double) Math.max(1, looked), roofedTiles, swampTiles);
+	}
+
+	/**
+	 * WHAT: Whether the game marks a scene tile as under a roof.
+	 * FUNCTION: Reads the tile's settings on the view's plane and checks Constants.TILE_FLAG_UNDER_ROOF.
+	 * WHY: Indoor dust should stay inside, not drift over the street outside the window.
+	 * PRE: Client thread; view isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's under a roof; false when it isn't or is outside the scene
+	 * THROWS: Nothing.
+	 */
+	private static boolean underRoof(WorldView view, int sceneX, int sceneY)
+	{
+		byte[][][] settings = view.getTileSettings();
+		int plane = view.getPlane();
+		if (settings == null || plane < 0 || plane >= settings.length || sceneX < 0 || sceneY < 0
+			|| sceneX >= settings[plane].length || sceneY >= settings[plane][sceneX].length)
+		{
+			return false;
+		}
+		return (settings[plane][sceneX][sceneY] & Constants.TILE_FLAG_UNDER_ROOF) != 0;
 	}
 
 	/**
@@ -566,7 +600,8 @@ class Ambience
 	 * - butterflies: wander over grassland, flapping, in one of four colours;
 	 * - fireflies: blink and wander low over swamp water;
 	 * - swamp mist: wide pale puffs hug the swamp and drift with the wind;
-	 * - dust: warm motes hang in the air when INDOOR_SHARE or more of the tiles near you are wood or unknown.
+	 * - dust: warm motes hang in the air over roofed tiles near you, when INDOOR_SHARE or more of the tiles near
+	 *   you are wood or unknown.
 	 * WHY: Keeps spawn() readable; these are the living extras on top of the weather.
 	 * PRE: Client thread. step is the capped frame time in seconds; amount is the Effect size.
 	 * POST: Particles may be added.
@@ -617,11 +652,12 @@ class Ambience
 				particles.between(SWAMP_MIST_RISE_LOW, SWAMP_MIST_RISE_HIGH),
 				particles.between(SWAMP_MIST_SHORT, SWAMP_MIST_LONG), SWAMP_MIST_SIZE, SWAMP_MIST_COLOUR);
 		}
-		boolean indoors = on.dust && indoorShare >= INDOOR_SHARE;
+		boolean indoors = on.dust && indoorShare >= INDOOR_SHARE && !roofed.isEmpty();
 		indoorDustDue = indoors ? indoorDustDue + INDOOR_DUST_RATE * amount * step : 0;
 		for (int i = 0; indoorDustDue >= 1 && i < MAX_PER_FRAME; i++, indoorDustDue--)
 		{
-			particles.drift(Particles.Kind.MOTE, x + spread(particles), y + spread(particles),
+			double[] tile = pick(particles, roofed);
+			particles.drift(Particles.Kind.MOTE, tile[0] + within(particles), tile[1] + within(particles),
 				particles.between(INDOOR_DUST_LOW, INDOOR_DUST_HIGH),
 				particles.between(-INDOOR_DUST_DRIFT, INDOOR_DUST_DRIFT),
 				particles.between(-INDOOR_DUST_DRIFT, INDOOR_DUST_DRIFT),
@@ -689,7 +725,7 @@ class Ambience
 	/**
 	 * WHAT: A random tile from a list.
 	 * FUNCTION: Picks an index with the particles' dice.
-	 * WHY: Embers, glints, fireflies and swamp mist appear on random tiles of their kind.
+	 * WHY: Embers, glints, fireflies, swamp mist and indoor dust appear on random tiles of their kind.
 	 * PRE: tiles isn't empty.
 	 * POST: The random sequence moves on.
 	 * RETURN: the tile centre
@@ -704,7 +740,7 @@ class Ambience
 	/**
 	 * WHAT: A random offset that stays inside a tile.
 	 * FUNCTION: Up to half a tile either way from the centre.
-	 * WHY: Spreads embers, glints, fireflies and swamp mist across their tile.
+	 * WHY: Spreads embers, glints, fireflies, swamp mist and indoor dust across their tile.
 	 * PRE: None.
 	 * POST: The random sequence moves on.
 	 * RETURN: the offset, in local units

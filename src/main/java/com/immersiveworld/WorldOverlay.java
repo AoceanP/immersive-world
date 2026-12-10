@@ -58,7 +58,8 @@ import org.slf4j.LoggerFactory;
  * 2. lets Footsteps play this frame's steps, Ambience add this frame's weather and breath, and Scenery add its
  *    leaves, smoke and mist;
  * 3. moves the particles and ages the marks;
- * 4. lays each mark flat on the ground in perspective, then draws each particle in its kind's style.
+ * 4. gathers the walls and objects nearby (Occlusion), then lays each mark flat on the ground in perspective and
+ *    draws each particle in its kind's style, skipping anything hidden behind a wall or object.
  * Every piece is drawn through guardedDraw(), so one that fails is skipped and the rest still show.
  * WHY: One overlay keeps the frame order right: ground marks under the dust, dust under the snow.
  * PRE: Added by the plugin. Client thread.
@@ -203,6 +204,8 @@ class WorldOverlay extends Overlay
 	private long lastNanos;
 	private WorldView view;
 	private int plane;
+	/** Hides effects behind walls and objects. */
+	private final Occlusion occlusion;
 
 	/**
 	 * WHAT: Makes the overlay.
@@ -222,6 +225,7 @@ class WorldOverlay extends Overlay
 		this.footsteps = footsteps;
 		this.ambience = ambience;
 		this.scenery = scenery;
+		this.occlusion = new Occlusion(client);
 		setPosition(OverlayPosition.DYNAMIC);
 		setLayer(OverlayLayer.ABOVE_SCENE);
 	}
@@ -246,9 +250,10 @@ class WorldOverlay extends Overlay
 	 * WHAT: Draws one frame.
 	 * FUNCTION:
 	 * 1. Works out dt from the last frame.
-	 * 2. With a player in the top-level world, plays footsteps, then spawns ambience, breath and scenery.
+	 * 2. Plays footsteps, then spawns ambience, breath and scenery around you (around your boat when sailing).
 	 * 3. Moves particles and ages marks.
-	 * 4. Draws marks, then particles, each through guardedDraw().
+	 * 4. Gathers the walls and objects nearby (Occlusion), then draws marks, then particles, each through
+	 *    guardedDraw(); anything behind a wall or object is skipped.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
 	 * POST: Effects have moved and been drawn.
@@ -270,9 +275,15 @@ class WorldOverlay extends Overlay
 		plane = view.getPlane();
 		double amount = config.effectSize() / FULL_PERCENT;
 		guardedDraw(g, () -> footsteps.frame(particles, marks, dt, amount));
+		// spotOnTop() catches its own errors, so this can't escape render().
+		LocalPoint here = ImmersiveWorldPlugin.spotOnTop(player, view);
+		if (here == null)
+		{
+			occlusion.clear();
+			return null;
+		}
 		guardedDraw(g, () ->
 		{
-			LocalPoint here = player.getLocalLocation();
 			ambienceSwitches.snow = config.snowfall();
 			ambienceSwitches.wisps = config.sandWisps();
 			ambienceSwitches.pollen = config.pollen();
@@ -300,6 +311,7 @@ class WorldOverlay extends Overlay
 		{
 			return null;
 		}
+		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY()));
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		for (Marks.Mark mark : marks.getLive())
 		{
@@ -495,14 +507,20 @@ class WorldOverlay extends Overlay
 	 * FUNCTION:
 	 * - FOOTPRINT: a small filled oval along the heading, fading by printFade();
 	 * - RIPPLE: an outer and fainter inner ring, growing by easeOut() and fading as they spread.
+	 * A mark behind a wall or object isn't drawn.
 	 * WHY: Footprints and ripples stay on the ground after the particles are gone.
-	 * PRE: Client thread, while rendering.
-	 * POST: The mark is drawn.
+	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
+	 * POST: The mark is drawn, unless it's hidden.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; guardedDraw() catches anything that goes wrong.
 	 */
 	private void drawMark(Graphics2D g, Marks.Mark mark)
 	{
+		Point centre = project(mark.x, mark.y, 0);
+		if (centre == null || occlusion.hides(mark.x, mark.y, centre.getX(), centre.getY()))
+		{
+			return;
+		}
 		double life = mark.progress();
 		if (mark.kind == Marks.Kind.FOOTPRINT)
 		{
@@ -546,16 +564,17 @@ class WorldOverlay extends Overlay
 	 * - LEAF: a swaying oval that spins and flips as it falls;
 	 * - BUTTERFLY: two flapping wings and a body, bobbing as it flies;
 	 * - FIREFLY: a blinking glow.
+	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
-	 * PRE: Client thread, while rendering.
-	 * POST: The particle is drawn.
+	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
+	 * POST: The particle is drawn, unless it's hidden.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; guardedDraw() catches anything that goes wrong.
 	 */
 	private void drawParticle(Graphics2D g, Particles.Particle p)
 	{
 		Point at = project(p.x, p.y, p.z);
-		if (at == null)
+		if (at == null || occlusion.hides(p.x, p.y, at.getX(), at.getY()))
 		{
 			return;
 		}

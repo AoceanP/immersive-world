@@ -1,6 +1,6 @@
 # Immersive World
 
-In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows and fireflies blink over swamps. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows and fireflies blink over swamps. Effects stay hidden behind walls and buildings. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
@@ -20,7 +20,7 @@ Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immer
 Running kicks up about twice as much as walking.
 
 - **Shore ripples:** walking along the water's edge sends small ripples across the water beside you.
-- **Arrival dust:** when you teleport, a ring of whatever ground you land on puffs out around you. Land in water and it ripples.
+- **Arrival dust:** when you teleport, a ring of whatever ground you land on puffs out around you. Land in water and it ripples. Climbing stairs and ladders stays quiet.
 - **Whose steps:** by default only your own steps make effects. You can turn on other players, or other players and NPCs, as well. They get smaller effects and never do shore ripples or arrivals. Other players' steps are always off in PvP areas (see Fair play).
 
 ## Ambience
@@ -31,10 +31,10 @@ The plugin looks at the ground around you every game tick and picks the weather 
 - **Sand wisps:** on open sand, streaks of sand blow across the ground. Beaches don't count: with water nearby, there are no wisps.
 - **Pollen:** pale motes float slowly over grassland.
 - **Embers:** sparks rise and flicker over lava near you.
-- **Water glints:** little crosses of light twinkle on water near you.
+- **Water glints:** little crosses of light twinkle on water near you, out at sea too, including from your boat.
 - **Falling ash:** near a lot of lava, grey ash drifts down.
 - **Cold breath:** on snowy ground your breath puffs out in front of you every few seconds.
-- **Indoor dust:** inside buildings, tiny specks of dust hang in the air.
+- **Indoor dust:** inside buildings, tiny specks of dust hang in the air, staying under the roof.
 
 ## Living world
 

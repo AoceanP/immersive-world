@@ -126,7 +126,11 @@ class SurfaceGridOverlay extends Overlay
 		{
 			return null;
 		}
-		LocalPoint here = player.getLocalLocation();
+		LocalPoint here = ImmersiveWorldPlugin.spotOnTop(player, view);
+		if (here == null)
+		{
+			return null;
+		}
 		int radius = config.gridRadius();
 		graphics.setStroke(new BasicStroke(OUTLINE_WIDTH));
 		for (int dx = -radius; dx <= radius; dx++)

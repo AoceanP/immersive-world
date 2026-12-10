@@ -32,6 +32,7 @@ import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Player;
+import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.events.CommandExecuted;
@@ -221,8 +222,9 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: Surveys the ground and scenery around you, and logs new floors when debugging.
-	 * FUNCTION: Finds your scene tile; Ambience.refresh() counts the ground around it and Scenery.refresh() finds the
-	 * trees, fires and fountains. With the debug grid on, the tile under you is logged once per new floor mix.
+	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing); Ambience.refresh() counts the ground around
+	 * it and Scenery.refresh() finds the trees, fires and fountains. With the debug grid on, the tile under you is
+	 * logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
 	 * POST: The ambience and scenery surveys are fresh.
@@ -236,13 +238,13 @@ public class ImmersiveWorldPlugin extends Plugin
 		{
 			Player player = client.getLocalPlayer();
 			WorldView view = client.getTopLevelWorldView();
-			if (player == null || view == null || player.getWorldView() != view)
+			LocalPoint here = player == null || view == null ? null : spotOnTop(player, view);
+			if (here == null)
 			{
 				ambience.clear();
 				scenery.clear();
 				return;
 			}
-			LocalPoint here = player.getLocalLocation();
 			ambience.refresh(ground, view, here.getSceneX(), here.getSceneY());
 			scenery.refresh(view, here.getSceneX(), here.getSceneY());
 			if (config.surfaceGrid())
@@ -254,6 +256,56 @@ public class ImmersiveWorldPlugin extends Plugin
 				}
 			}
 		});
+	}
+
+	/**
+	 * WHAT: Where you are on the main map, even when you're on a boat.
+	 * FUNCTION: On the main map it's your own location. On a boat, your player lives in the boat's own world view,
+	 * so it finds the boat among the main map's world entities and returns the boat's location instead.
+	 * WHY: Sailing puts you in the boat's world view; without this the sea around you would get no glints or ambience.
+	 * PRE: Client thread; player and view aren't null, and view is the top-level world view.
+	 * POST: Nothing changes.
+	 * RETURN: your spot in view's local coordinates, or null when it can't be found or reading it fails
+	 * THROWS: Nothing; a RuntimeException from the client is logged at debug level and gives null.
+	 */
+	static LocalPoint spotOnTop(Player player, WorldView view)
+	{
+		try
+		{
+			return findSpotOnTop(player, view);
+		}
+		catch (RuntimeException e)
+		{
+			log.debug("Immersive World couldn't find your spot this frame", e);
+			return null;
+		}
+	}
+
+	/**
+	 * WHAT: The search behind spotOnTop(), without the guard.
+	 * FUNCTION: Your own location on the main map; on a boat, the location of the world entity whose world view
+	 * holds you.
+	 * WHY: Kept apart so spotOnTop() can catch anything the client throws.
+	 * PRE: Client thread; player and view aren't null.
+	 * POST: Nothing changes.
+	 * RETURN: your spot, or null when the boat isn't found
+	 * THROWS: RuntimeException if the client fails while reading.
+	 */
+	private static LocalPoint findSpotOnTop(Player player, WorldView view)
+	{
+		WorldView own = player.getWorldView();
+		if (own == view)
+		{
+			return player.getLocalLocation();
+		}
+		for (WorldEntity boat : view.worldEntities())
+		{
+			if (boat.getWorldView() == own)
+			{
+				return boat.getLocalLocation();
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -320,7 +372,7 @@ public class ImmersiveWorldPlugin extends Plugin
 		{
 			return null;
 		}
-		LocalPoint where = player.getLocalLocation();
-		return ground.read(view, where.getSceneX(), where.getSceneY());
+		LocalPoint where = spotOnTop(player, view);
+		return where == null ? null : ground.read(view, where.getSceneX(), where.getSceneY());
 	}
 }
