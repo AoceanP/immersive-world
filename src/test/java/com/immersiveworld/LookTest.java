@@ -71,6 +71,15 @@ public class LookTest
 	/** The size of the picture the glows are drawn into, and a radius that fits inside it. */
 	private static final int CANVAS_SIZE = 32;
 	private static final double GLOW_RADIUS = 8;
+	/** How high a test leaf starts and how fast it falls, in local units and units per second. */
+	private static final double LEAF_DROP = 300;
+	private static final double LEAF_SPEED = 50;
+	/** How fast the test leaf drifts sideways as it falls, in units per second. */
+	private static final double LEAF_SIDEWAYS = 10;
+	/** One test frame, in seconds. */
+	private static final double TEST_FRAME = 0.05;
+	/** How close a leaf's fade must be, allowing for the frame it lands part way through. */
+	private static final double FADE_TOLERANCE = 0.02;
 	/** Halfway: half the radius for falloff(), half the mix for blend(). */
 	private static final double HALFWAY_POINT = 0.5;
 
@@ -212,5 +221,68 @@ public class LookTest
 		assertEquals(WorldOverlay.EMBER_COOLED, WorldOverlay.tint(Particles.Kind.EMBER, EMBER_START, 1));
 		assertEquals(WorldOverlay.SMOKE_THINNED, WorldOverlay.tint(Particles.Kind.SMOKE, PURE_BLACK, 1));
 		assertEquals(PURE_WHITE, WorldOverlay.tint(Particles.Kind.FLAKE, PURE_WHITE, 1));
+	}
+
+	/**
+	 * WHAT: Leaves are shaped for their tree, land, lie on the ground and fade.
+	 * FUNCTION: Checks which colours get the maple shape and narrower leaves, then drops a drifting leaf and a
+	 * snowflake from LEAF_DROP and checks the leaf fades in, is solid while falling, lands, stays still on the
+	 * ground and fades out before it goes, while the flake is removed as it lands.
+	 * WHY: A leaf that vanished the moment it touched the ground looked like it fell through it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void leavesLandAndFade()
+	{
+		assertTrue(WorldOverlay.isMaple(Scenery.MAPLE_LEAF) && WorldOverlay.isMaple(Scenery.MAPLE_GOLD));
+		assertFalse(WorldOverlay.isMaple(Scenery.GREEN_LEAF));
+		assertEquals(1, WorldOverlay.narrowness(Scenery.GREEN_LEAF), FLOAT_TOLERANCE);
+		assertTrue(WorldOverlay.narrowness(Scenery.YEW_LEAF) < WorldOverlay.narrowness(Scenery.WILLOW_LEAF));
+		assertTrue(WorldOverlay.narrowness(Scenery.WILLOW_LEAF) < 1);
+		assertEquals(WorldOverlay.narrowness(Scenery.WILLOW_LEAF), WorldOverlay.narrowness(Scenery.WILLOW_DARK),
+			FLOAT_TOLERANCE);
+		assertEquals(WorldOverlay.narrowness(Scenery.YEW_LEAF), WorldOverlay.narrowness(Scenery.YEW_LIGHT),
+			FLOAT_TOLERANCE);
+		Particles particles = new Particles(DICE_SEED);
+		double fallSeconds = LEAF_DROP / LEAF_SPEED;
+		particles.drift(Particles.Kind.LEAF, 0, 0, LEAF_DROP, LEAF_SIDEWAYS, 0, -LEAF_SPEED,
+			fallSeconds + Scenery.LEAF_REST_SECONDS, Scenery.LEAF_SIZE, Scenery.GREEN_LEAF);
+		Particles.Particle leaf = particles.getLive().get(0);
+		particles.drift(Particles.Kind.FLAKE, 0, 0, LEAF_DROP, 0, 0, -LEAF_SPEED,
+			fallSeconds + Scenery.LEAF_REST_SECONDS, Scenery.LEAF_SIZE, PURE_WHITE);
+		assertEquals(0, WorldOverlay.leafFade(leaf), FLOAT_TOLERANCE);
+		advance(particles, fallSeconds * HALFWAY_POINT);
+		assertEquals(1, WorldOverlay.leafFade(leaf), FLOAT_TOLERANCE);
+		advance(particles, fallSeconds * HALFWAY_POINT + Scenery.LEAF_REST_SECONDS * HALFWAY_POINT);
+		assertEquals(1, particles.getLive().size());
+		assertSame(leaf, particles.getLive().get(0));
+		assertEquals(0, leaf.z, FLOAT_TOLERANCE);
+		assertEquals(HALFWAY_POINT, WorldOverlay.leafFade(leaf), FADE_TOLERANCE);
+		double landedAt = leaf.x;
+		advance(particles, Scenery.LEAF_REST_SECONDS * HALFWAY_POINT * HALFWAY_POINT);
+		assertEquals(landedAt, leaf.x, FLOAT_TOLERANCE);
+	}
+
+	/**
+	 * WHAT: Moves particles on by some seconds, a frame at a time.
+	 * FUNCTION: Calls update() with TEST_FRAME until the time is used up, then once more with what's left.
+	 * WHY: update() caps each step at Particles.MAX_STEP, so one big step would lose time.
+	 * PRE: particles isn't null; seconds is 0 or more.
+	 * POST: The particles have moved and aged by that many seconds.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void advance(Particles particles, double seconds)
+	{
+		double left = seconds;
+		while (left > TEST_FRAME)
+		{
+			particles.update(TEST_FRAME);
+			left -= TEST_FRAME;
+		}
+		particles.update(left);
 	}
 }

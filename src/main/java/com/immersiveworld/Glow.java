@@ -37,7 +37,7 @@ import java.util.Map;
  * the centre, with a smooth bell-shaped falloff in between. A light also turns white towards its middle, so it
  * looks hot. After that, soft() and light() just stretch the right picture over the spot at the alpha asked for.
  * Pictures are kept in a small cache that starts over once it holds MAX_SPRITES.
- * WHY: Building a gradient for every particle every frame was the slowest part of drawing, and its straight
+ * WHY: Building a radial gradient for every particle every frame was the slowest part of drawing, and its straight
  * falloff left a hard rim. A baked picture is quicker to draw and softer to look at.
  * PRE: Client thread. Screen spots and radii are in pixels; colours are 0xRRGGBB.
  * POST: Not applicable.

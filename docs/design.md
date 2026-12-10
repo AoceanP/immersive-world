@@ -20,7 +20,7 @@ the game already draws and paints effects over the scene. It never changes the s
 | Falling ash | 8 or more lava tiles nearby | Grey ash drifts down |
 | Cold breath | Snowfall conditions | Every few seconds, puffs from your mouth in the way you face |
 | Indoor dust | 45% or more of nearby tiles are wood or unknown floor, and roofed tiles within 6 | Tiny pale specks hang over the roofed tiles |
-| Falling leaves | Trees within 10 tiles | Leaves tumble and sway, coloured per tree; dead trees, stumps and patches skipped |
+| Falling leaves | Trees within 10 tiles | Leaves shaped and coloured per tree (lobed maple, thin willow, yew needles) tumble, sway and flip to a paler underside, then lie on the ground for 3 seconds; dead trees, stumps and patches skipped |
 | Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
 | Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
 | Butterflies | 55% or more grass | Wanderers that snake about and flap |
@@ -33,10 +33,10 @@ the game already draws and paints effects over the scene. It never changes the s
 |---|---|---|
 | Low | 300 | Soft puffs for everything (no white-hot lights or halos); fixed colours |
 | Medium | 600 | Soft puffs and white-hot lights from `Glow`'s baked pictures; glint halos; embers cool to red and smoke pales with age |
-| High (default) | 900 | Medium plus shadows under leaves and butterflies, short trails behind sparks, and eight-point star glints |
+| High (default) | 900 | Medium plus shadows under leaves and butterflies, fireflies lighting the ground, short trails behind sparks, and eight-point star glints |
 
 `Glow` bakes a 64-pixel picture per colour with a bell-shaped falloff (no hard rim) and stretches it over each
-particle (nearest-pixel scaling, which is quickest), instead of building a gradient for every particle every
+particle (nearest-pixel scaling, which is quickest), instead of building a radial gradient for every particle every
 frame, so every quality uses it.
 
 ## Reading the ground

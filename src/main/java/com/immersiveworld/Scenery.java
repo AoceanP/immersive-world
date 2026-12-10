@@ -88,12 +88,12 @@ class Scenery
 	static final double LEAF_FALL_FAST = 55;
 	/** Sideways drift of a leaf, either way, in local units per second. */
 	static final double LEAF_DRIFT = 22;
-	/** Leaves live this many seconds past landing, so they always reach the ground. */
-	static final double LEAF_SPARE_SECONDS = 0.6;
+	/** Leaves lie on the ground this many seconds after landing, fading away, before they go. */
+	static final double LEAF_REST_SECONDS = 3;
 	/** The share of leaves in a tree's first colour. */
 	static final double LEAF_MIX = 0.5;
 	/** Leaf half-length, in pixels; the leaf is drawn twice this long. */
-	static final float LEAF_SIZE = 3.5f;
+	static final float LEAF_SIZE = 4.5f;
 	/** Leaf colours: everyday trees, willows, maples, yews and magic trees. */
 	static final int GREEN_LEAF = 0x6FA53A;
 	static final int YELLOW_LEAF = 0xC9B547;
@@ -102,6 +102,10 @@ class Scenery
 	static final int MAPLE_GOLD = 0xE3A03A;
 	static final int YEW_LEAF = 0x3F6B2E;
 	static final int MAGIC_LEAF = 0x9FD8E8;
+	/** Each tree's second colour, its own so the overlay can shape its leaves: willow, yew and magic. */
+	static final int WILLOW_DARK = 0x8CAE48;
+	static final int YEW_LIGHT = 0x587F3A;
+	static final int MAGIC_PALE = 0xC6ECF4;
 
 	// Fire smoke and sparks.
 	/** Smoke puffs and sparks per second for each fire nearby, and the most per second in all. */
@@ -319,7 +323,7 @@ class Scenery
 		{
 			return new int[]
 			{
-				WILLOW_LEAF, GREEN_LEAF
+				WILLOW_LEAF, WILLOW_DARK
 			};
 		}
 		if (lower.contains("maple"))
@@ -333,14 +337,14 @@ class Scenery
 		{
 			return new int[]
 			{
-				YEW_LEAF, GREEN_LEAF
+				YEW_LEAF, YEW_LIGHT
 			};
 		}
 		if (lower.contains("magic"))
 		{
 			return new int[]
 			{
-				MAGIC_LEAF, WILLOW_LEAF
+				MAGIC_LEAF, MAGIC_PALE
 			};
 		}
 		return new int[]
@@ -681,7 +685,7 @@ class Scenery
 	 * WHAT: Drops one leaf from a tree.
 	 * FUNCTION: Starts it somewhere in the canopy (between CANOPY_LOW of the height and the top, within CANOPY_REACH
 	 * of the trunk), in one of the tree's two colours, falling at LEAF_FALL_SLOW to LEAF_FALL_FAST with a little
-	 * drift, and living just long enough to land.
+	 * drift, and living long enough to land and lie on the ground for LEAF_REST_SECONDS.
 	 * WHY: Keeps spawn() short.
 	 * PRE: Client thread; tree isn't null.
 	 * POST: One particle may be added.
@@ -695,7 +699,7 @@ class Scenery
 		int colour = particles.between(0, 1) < LEAF_MIX ? tree.colourA : tree.colourB;
 		particles.drift(Particles.Kind.LEAF, tree.x + near(particles, CANOPY_REACH),
 			tree.y + near(particles, CANOPY_REACH), z, near(particles, LEAF_DRIFT), near(particles, LEAF_DRIFT), -fall,
-			z / fall + LEAF_SPARE_SECONDS, LEAF_SIZE, colour);
+			z / fall + LEAF_REST_SECONDS, LEAF_SIZE, colour);
 	}
 
 	/**

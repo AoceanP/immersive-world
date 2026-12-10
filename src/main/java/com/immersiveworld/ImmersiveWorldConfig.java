@@ -117,8 +117,8 @@ public interface ImmersiveWorldConfig extends Config
 	/**
 	 * WHAT: How fancy particles are drawn, and how many may be alive at once.
 	 * FUNCTION: LOW draws plain soft puffs and allows LOW_LIMIT; MEDIUM adds white-hot lights, glint halos and
-	 * colours that change with age and allows MEDIUM_LIMIT; HIGH adds shadows under leaves and butterflies, spark
-	 * trails and eight-point glints, and allows HIGH_LIMIT.
+	 * colours that change with age and allows MEDIUM_LIMIT; HIGH adds shadows under leaves and butterflies,
+	 * fireflies' glow on the ground, spark trails and eight-point glints, and allows HIGH_LIMIT.
 	 * WHY: Slower computers can keep the effects without the cost.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -137,7 +137,10 @@ public interface ImmersiveWorldConfig extends Config
 		final int limit;
 		/** Whether lights glow white-hot, glints have halos and colours change with age. */
 		final boolean glow;
-		/** Whether leaves and butterflies cast shadows, sparks leave trails and glints become eight-point stars. */
+		/**
+		 * Whether leaves and butterflies cast shadows, fireflies light the ground, sparks leave trails and glints
+		 * become eight-point stars.
+		 */
 		final boolean details;
 
 		/**
@@ -532,8 +535,8 @@ public interface ImmersiveWorldConfig extends Config
 	 * THROWS: Nothing.
 	 */
 	@ConfigItem(keyName = "particleQuality", name = "Particle quality",
-		description = "Low: plain and fewer particles. Medium: glowing lights. High: adds shadows, spark trails, star "
-			+ "glints and more particles",
+		description = "Low: plain and fewer particles. Medium: glowing lights. High: adds shadows, ground glow, "
+			+ "spark trails, star glints and more particles",
 		section = LOOK_SECTION, position = 2)
 	default Quality particleQuality()
 	{

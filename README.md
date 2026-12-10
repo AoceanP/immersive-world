@@ -50,9 +50,9 @@ When the screen is already busy, the living world waits, so your own footsteps a
 
 ## How it looks
 
-Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. On High, falling leaves and butterflies cast shadows on the ground, sparks leave short glowing trails, and water glints become eight-point stars.
+Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars.
 
-**Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, spark trails and star glints, and allows more particles at once.
+**Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, firefly glow on the ground, spark trails and star glints, and allows more particles at once.
 
 ## How it reads the ground
 

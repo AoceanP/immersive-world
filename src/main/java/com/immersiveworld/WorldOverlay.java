@@ -28,6 +28,7 @@ import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Composite;
 import java.awt.Dimension;
+import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.Paint;
 import java.awt.RenderingHints;
@@ -60,7 +61,7 @@ import org.slf4j.LoggerFactory;
  *    draws each particle in its kind's style, skipping anything hidden behind a wall or object.
  * Soft puffs and lights come from Glow's baked pictures. The Particle quality setting picks the extras: LOW draws
  * plain soft puffs, MEDIUM adds white-hot lights, glint halos and colours that change with age, and HIGH adds
- * shadows under leaves and butterflies, spark trails and eight-point glints.
+ * shadows under leaves and butterflies, fireflies' glow on the ground, spark trails and eight-point glints.
  * Every piece is drawn through guardedDraw(), so one that fails is skipped and the rest still show.
  * WHY: One overlay keeps the frame order right: ground marks under the dust, dust under the snow.
  * PRE: Added by the plugin. Client thread.
@@ -99,15 +100,17 @@ class WorldOverlay extends Overlay
 	// Details, for HIGH quality.
 	/** A shadow's colour, how dark it is right on the ground, and the height where it's gone, in local units. */
 	private static final int SHADOW_COLOUR = 0x000000;
-	private static final double SHADOW_ALPHA = 0.25;
+	private static final double SHADOW_ALPHA = 0.45;
 	private static final double SHADOW_HEIGHT = 400;
 	/** A shadow's half-width as times the particle's size, and its height as a part of its width. */
-	private static final double SHADOW_WIDTH = 1.2;
+	private static final double SHADOW_WIDTH = 1.6;
 	private static final double SHADOW_FLAT = 0.4;
 	/** A spark's trail length, as seconds of its own travel, its line width in pixels, and how solid it is. */
-	private static final double TRAIL_SECONDS = 0.12;
+	private static final double TRAIL_SECONDS = 0.15;
 	private static final float TRAIL_LINE = 1.2f;
-	private static final double TRAIL_ALPHA = 0.5;
+	private static final double TRAIL_ALPHA = 0.7;
+	/** A trail shorter than this, in pixels, isn't drawn. */
+	private static final double TRAIL_MIN_PIXELS = 1;
 	/** How far along each axis a star glint's diagonal arm reaches, as a part of a straight arm (about 0.7 as long). */
 	private static final double GLINT_DIAGONAL = 0.5;
 
@@ -154,6 +157,10 @@ class WorldOverlay extends Overlay
 	private static final double FLAKE_SWAY_PIXELS = 3;
 	/** How fast a flake sways, in radians per second. */
 	private static final double FLAKE_SWAY_SPEED = 2;
+	/** A flake's soft edge, as times its size, how solid that edge is, and its solid centre, as a part of its size. */
+	private static final double FLAKE_SOFT = 2.2;
+	private static final double FLAKE_SOFT_ALPHA = 0.6;
+	private static final double FLAKE_CORE = 0.6;
 	/** A wisp's streak length, as seconds of its own travel. */
 	private static final double WISP_TAIL_SECONDS = 0.3;
 	/** A wisp's line width in pixels, and how solid it is at its strongest. */
@@ -177,13 +184,33 @@ class WorldOverlay extends Overlay
 	/** How fast a leaf spins and flips over as it falls, in radians per second. */
 	private static final double LEAF_SPIN = 1.8;
 	private static final double LEAF_FLIP = 4;
-	/** A leaf's width at its widest, as a part of its half-length, and its thinnest, in pixels. */
-	private static final double LEAF_WIDTH = 0.55;
+	/** A leaf's thinnest, edge on, in pixels, and how long it takes to fade in as it leaves the tree, in seconds. */
 	private static final double LEAF_MIN_WIDTH = 0.6;
+	private static final double LEAF_FADE_IN_SECONDS = 0.5;
+	/** How narrow willow and yew leaves are, as a part of an everyday leaf's width. */
+	private static final double WILLOW_NARROW = 0.55;
+	private static final double YEW_NARROW = 0.35;
+	/** A leaf vein's colour, mixed into the leaf's own. */
+	private static final int LEAF_VEIN_COLOUR = 0x000000;
+	/** How much paler a leaf's underside is, and how much darker its middle vein, as a mix from 0 to 1. */
+	private static final double LEAF_UNDERSIDE = 0.25;
+	private static final double LEAF_VEIN_DARK = 0.35;
+	/** A leaf vein's thickness and how far its stalk reaches past the base, as parts of its half-length. */
+	private static final float LEAF_VEIN_LINE = 0.16f;
+	private static final double LEAF_STALK = 1.3;
+	/** Where a leaf's vein stops short of its tip, as a part of its half-length. */
+	private static final double LEAF_VEIN_END = 0.75;
+	/** An everyday leaf: 2 long (base at x = -1, tip at x = 1) and about 1 wide. */
+	private static final Path2D BROAD_LEAF = broadLeaf();
+	/** A maple leaf: from its base at x = -0.7 to its tip at x = 1, and about 1.6 wide across its side lobes. */
+	private static final Path2D MAPLE_SHAPE = mapleLeaf();
 	/** A smoke puff starts at this fraction of its radius and grows by this further fraction, and how solid it is. */
 	private static final double SMOKE_START = 0.4;
 	private static final double SMOKE_GROW = 1.2;
 	private static final double SMOKE_ALPHA = 0.42;
+	/** How far smoke curls either way by the end of its life, in pixels, and how fast, in radians per second. */
+	private static final double SMOKE_CURL_PIXELS = 8;
+	private static final double SMOKE_CURL_SPEED = 1.3;
 	/** A mist puff starts at this fraction of its radius and grows by this further fraction, and how solid it is. */
 	private static final double MIST_START = 0.7;
 	private static final double MIST_GROW = 0.6;
@@ -197,6 +224,15 @@ class WorldOverlay extends Overlay
 	private static final double FLAP_LOW = 0.2;
 	/** A butterfly wing's height, as a part of its length. */
 	private static final double WING_HEIGHT = 0.8;
+	/** Where the fore wings start above the body and how tall they are, as parts of the wing height. */
+	private static final double FORE_WING_TOP = 0.75;
+	private static final double FORE_WING_TALL = 0.85;
+	/** The hind wings' size, as a part of the fore wings', where they start, and how much darker they are. */
+	private static final double HIND_WING_SIZE = 0.7;
+	private static final double HIND_WING_TOP = 0.05;
+	private static final double HIND_WING_DARK = 0.3;
+	/** A butterfly's body length, as a part of the wing height. */
+	private static final double BODY_LENGTH = 0.9;
 	/** How far a butterfly bobs up and down, in pixels, and how fast, in radians per second. */
 	private static final double BOB_PIXELS = 3;
 	private static final double BOB_SPEED = 3;
@@ -207,6 +243,9 @@ class WorldOverlay extends Overlay
 	private static final double BLINK_SPEED = 2.4;
 	private static final double FIREFLY_GLOW = 4;
 	private static final double FIREFLY_GLOW_ALPHA = 0.6;
+	/** At HIGH quality, a firefly's glow on the ground below it, as times its size, and how bright it is. */
+	private static final double FIREFLY_POOL = 7;
+	private static final double FIREFLY_POOL_ALPHA = 0.45;
 	/** RuneLite's angle unit: 2048 make a full turn, so one is this many radians. */
 	private static final double ORIENTATION_UNIT = Math.PI / 1024;
 	/** How tall you are when the game doesn't say, in local units. */
@@ -584,15 +623,15 @@ class WorldOverlay extends Overlay
 	 * - DUST and POWDER: a soft puff that grows, sized in local units so it shrinks with distance;
 	 * - FLECK: a short tumbling blade;
 	 * - GRAIN, GRIT and DROPLET: a small dot;
-	 * - FLAKE: a white dot that sways as it falls;
+	 * - FLAKE: a soft-edged white flake that sways as it falls;
 	 * - WISP: a faint streak along its travel;
 	 * - MOTE: a soft breathing light;
 	 * - EMBER: a flickering spark with a glow, cooling to deep red;
 	 * - GLINT: a four-point twinkle, with a soft halo from MEDIUM quality up and eight points at HIGH;
-	 * - SMOKE, MIST and BREATH: soft puffs that grow as they fade (smoke thins to pale grey);
-	 * - LEAF: a swaying oval that spins and flips as it falls;
-	 * - BUTTERFLY: two flapping wings and a body, bobbing as it flies;
-	 * - FIREFLY: a blinking glow.
+	 * - SMOKE, MIST and BREATH: soft puffs that grow as they fade (smoke curls side to side and thins to pale grey);
+	 * - LEAF: a leaf shaped for its tree that sways, spins and flips as it falls, then lies on the ground;
+	 * - BUTTERFLY: fore and hind wings that flap, and a body, bobbing as it flies;
+	 * - FIREFLY: a blinking glow, lighting the ground below it at HIGH.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -608,7 +647,7 @@ class WorldOverlay extends Overlay
 			return;
 		}
 		double life = p.progress();
-		double alpha = fade(life);
+		double alpha = p.kind == Particles.Kind.LEAF ? leafFade(p) : fade(life);
 		int rgb = quality.glow ? tint(p.kind, p.rgb, life) : p.rgb;
 		double x = at.getX();
 		double y = at.getY();
@@ -627,8 +666,11 @@ class WorldOverlay extends Overlay
 				break;
 			}
 			case SMOKE:
-				puff(g, p, x, y, rgb, SMOKE_START, SMOKE_GROW * Motion.easeOut(life), SMOKE_ALPHA * alpha);
+			{
+				double curl = SMOKE_CURL_PIXELS * life * Math.sin(p.age * SMOKE_CURL_SPEED + p.phase);
+				puff(g, p, x + curl, y, rgb, SMOKE_START, SMOKE_GROW * Motion.easeOut(life), SMOKE_ALPHA * alpha);
 				break;
+			}
 			case MIST:
 				puff(g, p, x, y, rgb, MIST_START, MIST_GROW * life, MIST_ALPHA * swell(life));
 				break;
@@ -636,33 +678,19 @@ class WorldOverlay extends Overlay
 				puff(g, p, x, y, rgb, BREATH_START, BREATH_GROW * Motion.easeOut(life), BREATH_ALPHA * alpha);
 				break;
 			case LEAF:
-			{
-				double sway = LEAF_SWAY_PIXELS * Math.sin(p.age * LEAF_SWAY_SPEED + p.phase);
-				double width = Math.max(LEAF_MIN_WIDTH,
-					p.size * LEAF_WIDTH * Math.abs(Math.cos(p.age * LEAF_FLIP + p.phase)));
-				g.translate(x + sway, y);
-				g.rotate(p.age * LEAF_SPIN + p.phase);
-				g.setColor(colour(rgb, alpha));
-				g.fill(new Ellipse2D.Double(-p.size, -width / 2, p.size * 2, width));
+				drawLeaf(g, p, x, y, rgb, alpha);
 				break;
-			}
 			case BUTTERFLY:
-			{
-				double flap = FLAP_LOW + (1 - FLAP_LOW) * Math.abs(Math.sin(p.age * FLAP_SPEED + p.phase));
-				double wing = p.size * flap;
-				double height = p.size * WING_HEIGHT;
-				double by = y + BOB_PIXELS * Math.sin(p.age * BOB_SPEED + p.phase);
-				g.setColor(colour(rgb, alpha));
-				g.fill(new Ellipse2D.Double(x - wing, by - height / 2, wing, height));
-				g.fill(new Ellipse2D.Double(x, by - height / 2, wing, height));
-				g.setColor(colour(BODY_COLOUR, alpha));
-				g.fill(circle(x, by, BODY_RADIUS));
+				drawButterfly(g, p, x, y, rgb, alpha);
 				break;
-			}
 			case FIREFLY:
 			{
 				double blink = Math.max(0, Math.sin(p.age * BLINK_SPEED + p.phase));
 				double glowing = blink * blink * alpha;
+				if (quality.details)
+				{
+					onGround(g, p, p.size * FIREFLY_POOL, rgb, glowing * FIREFLY_POOL_ALPHA);
+				}
 				light(g, x, y, p.size * FIREFLY_GLOW, rgb, glowing * FIREFLY_GLOW_ALPHA);
 				g.setColor(colour(rgb, glowing));
 				g.fill(circle(x, y, p.size));
@@ -686,9 +714,10 @@ class WorldOverlay extends Overlay
 				break;
 			case FLAKE:
 			{
-				double sway = FLAKE_SWAY_PIXELS * Math.sin(p.age * FLAKE_SWAY_SPEED + p.phase);
+				double swayed = x + FLAKE_SWAY_PIXELS * Math.sin(p.age * FLAKE_SWAY_SPEED + p.phase);
+				glow.soft(g, swayed, y, p.size * FLAKE_SOFT, rgb, alpha * FLAKE_SOFT_ALPHA);
 				g.setColor(colour(rgb, alpha));
-				g.fill(circle(x + sway, y, p.size));
+				g.fill(circle(swayed, y, p.size * FLAKE_CORE));
 				break;
 			}
 			case WISP:
@@ -757,9 +786,181 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Draws a falling leaf, shaped for its tree.
+	 * FUNCTION: Works out how long it has been in the air (it stops swaying and spinning once it lands, and lies
+	 * flat, top side up), then turns and squashes BROAD_LEAF or MAPLE_SHAPE to match: a flip shows the paler
+	 * underside, and willow and yew leaves are narrower. A darker vein and stalk run down its middle.
+	 * WHY: A plain oval read as a smudge; a pointed leaf with a vein reads as a leaf even when small.
+	 * PRE: Client thread, while rendering; (x, y) is the leaf's spot on screen; alpha is from leafFade().
+	 * POST: The leaf is drawn; g's transform, stroke and paint are left changed (guardedDraw() puts them back).
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawLeaf(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double alpha)
+	{
+		double flying = Math.min(p.age, landingAge(p));
+		double turn = p.age < landingAge(p) ? Math.cos(flying * LEAF_FLIP + p.phase) : 1;
+		double wide = Math.max(LEAF_MIN_WIDTH / p.size, Math.abs(turn) * narrowness(p.rgb));
+		int face = turn < 0 ? Glow.blend(rgb, Glow.WHITE_RGB, LEAF_UNDERSIDE) : rgb;
+		g.translate(x + LEAF_SWAY_PIXELS * Math.sin(flying * LEAF_SWAY_SPEED + p.phase), y);
+		g.rotate(flying * LEAF_SPIN + p.phase);
+		g.scale(p.size, p.size * wide);
+		g.setColor(colour(face, alpha));
+		g.fill(isMaple(p.rgb) ? MAPLE_SHAPE : BROAD_LEAF);
+		g.setStroke(new BasicStroke(LEAF_VEIN_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.setColor(colour(Glow.blend(face, LEAF_VEIN_COLOUR, LEAF_VEIN_DARK), alpha));
+		g.draw(new Line2D.Double(-LEAF_STALK, 0, LEAF_VEIN_END, 0));
+	}
+
+	/**
+	 * WHAT: How long after it left the tree a leaf lands.
+	 * FUNCTION: Its life less the LEAF_REST_SECONDS it lies on the ground (Scenery gives every leaf just that much
+	 * more life than its fall takes).
+	 * WHY: Lets drawLeaf() and leafFade() stop the leaf moving and start it fading at the moment it lands.
+	 * PRE: p is a LEAF made by Scenery.
+	 * POST: Nothing changes.
+	 * RETURN: the landing age, in seconds
+	 * THROWS: Nothing.
+	 */
+	private static double landingAge(Particles.Particle p)
+	{
+		return p.life - Scenery.LEAF_REST_SECONDS;
+	}
+
+	/**
+	 * WHAT: How see-through a leaf is.
+	 * FUNCTION: Fades in over LEAF_FADE_IN_SECONDS as it leaves the tree (or over its whole fall, if that's
+	 * shorter), stays solid while it falls, then fades out over the LEAF_REST_SECONDS it lies on the ground.
+	 * WHY: The usual fade starts part way through a life, which would fade a leaf while it's still in the air.
+	 * PRE: p is a LEAF made by Scenery.
+	 * POST: Nothing changes.
+	 * RETURN: the alpha, 0 to 1
+	 * THROWS: Nothing.
+	 */
+	static double leafFade(Particles.Particle p)
+	{
+		double landing = landingAge(p);
+		if (p.age < landing)
+		{
+			return Motion.clamp(p.age / Math.min(LEAF_FADE_IN_SECONDS, landing));
+		}
+		return 1 - Motion.clamp((p.age - landing) / Scenery.LEAF_REST_SECONDS);
+	}
+
+	/**
+	 * WHAT: Whether a leaf colour is a maple's.
+	 * FUNCTION: Compares it with Scenery's two maple colours.
+	 * WHY: Maple leaves get their own lobed shape.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true for MAPLE_LEAF and MAPLE_GOLD
+	 * THROWS: Nothing.
+	 */
+	static boolean isMaple(int rgb)
+	{
+		return rgb == Scenery.MAPLE_LEAF || rgb == Scenery.MAPLE_GOLD;
+	}
+
+	/**
+	 * WHAT: How wide a leaf of this colour is, as a part of an everyday leaf.
+	 * FUNCTION: WILLOW_NARROW for both willow colours, YEW_NARROW for both yew colours, otherwise 1.
+	 * WHY: Willows have long thin leaves and yews have needles.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the width, more than 0 and at most 1
+	 * THROWS: Nothing.
+	 */
+	static double narrowness(int rgb)
+	{
+		if (rgb == Scenery.WILLOW_LEAF || rgb == Scenery.WILLOW_DARK)
+		{
+			return WILLOW_NARROW;
+		}
+		return rgb == Scenery.YEW_LEAF || rgb == Scenery.YEW_LIGHT ? YEW_NARROW : 1;
+	}
+
+	/**
+	 * WHAT: Builds the everyday leaf shape.
+	 * FUNCTION: Two curves from a rounded base at x = -1 to a pointed tip at x = 1, about 1 wide at its widest.
+	 * WHY: Built once and reused for every leaf.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the shape
+	 * THROWS: Nothing.
+	 */
+	private static Path2D broadLeaf()
+	{
+		Path2D leaf = new Path2D.Double();
+		leaf.moveTo(-1, 0);
+		leaf.curveTo(-0.75, -0.6, 0.3, -0.6, 1, 0);
+		leaf.curveTo(0.3, 0.6, -0.75, 0.6, -1, 0);
+		leaf.closePath();
+		return leaf;
+	}
+
+	/**
+	 * WHAT: Builds the maple leaf shape.
+	 * FUNCTION: Five pointed lobes (tip, two sides and two lower ones) joined through notches, from the base at
+	 * x = -0.7 to the tip at x = 1.
+	 * WHY: Built once and reused for every maple leaf.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the shape
+	 * THROWS: Nothing.
+	 */
+	private static Path2D mapleLeaf()
+	{
+		double[] half =
+		{
+			1, 0, 0.4, -0.2, 0.55, -0.8, 0.05, -0.38, -0.35, -0.72, -0.5, -0.15
+		};
+		Path2D leaf = new Path2D.Double();
+		leaf.moveTo(-0.7, 0);
+		for (int i = half.length - 2; i >= 0; i -= 2)
+		{
+			leaf.lineTo(half[i], half[i + 1]);
+		}
+		for (int i = 2; i < half.length; i += 2)
+		{
+			leaf.lineTo(half[i], -half[i + 1]);
+		}
+		leaf.closePath();
+		return leaf;
+	}
+
+	/**
+	 * WHAT: Draws a butterfly: fore and hind wings that flap, and a body, bobbing as it flies.
+	 * FUNCTION: The wings narrow and widen with the flap. Each side has a fore wing reaching up and a smaller, darker
+	 * hind wing below it; a thin dark body runs down the middle.
+	 * WHY: Two round blobs read as a moth at best; fore and hind wings read as a butterfly.
+	 * PRE: Client thread, while rendering; (x, y) is its spot on screen; alpha is its fade.
+	 * POST: The butterfly is drawn.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawButterfly(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double alpha)
+	{
+		double flap = FLAP_LOW + (1 - FLAP_LOW) * Math.abs(Math.sin(p.age * FLAP_SPEED + p.phase));
+		double wing = p.size * flap;
+		double height = p.size * WING_HEIGHT;
+		double by = y + BOB_PIXELS * Math.sin(p.age * BOB_SPEED + p.phase);
+		double hindWing = wing * HIND_WING_SIZE;
+		double hindTall = height * HIND_WING_SIZE;
+		g.setColor(colour(Glow.blend(rgb, BODY_COLOUR, HIND_WING_DARK), alpha));
+		g.fill(new Ellipse2D.Double(x - hindWing, by - height * HIND_WING_TOP, hindWing, hindTall));
+		g.fill(new Ellipse2D.Double(x, by - height * HIND_WING_TOP, hindWing, hindTall));
+		g.setColor(colour(rgb, alpha));
+		g.fill(new Ellipse2D.Double(x - wing, by - height * FORE_WING_TOP, wing, height * FORE_WING_TALL));
+		g.fill(new Ellipse2D.Double(x, by - height * FORE_WING_TOP, wing, height * FORE_WING_TALL));
+		double body = height * BODY_LENGTH;
+		g.setColor(colour(BODY_COLOUR, alpha));
+		g.fill(new Ellipse2D.Double(x - BODY_RADIUS, by - body / 2, BODY_RADIUS * 2, body));
+	}
+
+	/**
 	 * WHAT: Draws a soft shadow on the ground under a falling leaf or a butterfly.
-	 * FUNCTION: Projects the spot on the ground beneath it and fills a flat oval there, SHADOW_WIDTH times its size
-	 * and SHADOW_FLAT as tall, darkest near the ground and gone by SHADOW_HEIGHT. Other kinds get none.
+	 * FUNCTION: onGround() draws a dark patch SHADOW_WIDTH times its size across. Other kinds, and leaves lying on
+	 * the ground, get none.
 	 * WHY: A shadow shows how high something is, so it looks part of the world rather than pasted on the screen.
 	 * PRE: Client thread, while rendering; alpha is the particle's fade.
 	 * POST: The shadow is drawn, unless the spot below is off screen or behind a wall.
@@ -772,24 +973,45 @@ class WorldOverlay extends Overlay
 		{
 			return;
 		}
+		if (p.kind == Particles.Kind.LEAF && p.age >= landingAge(p))
+		{
+			return;
+		}
+		onGround(g, p, p.size * SHADOW_WIDTH, SHADOW_COLOUR, SHADOW_ALPHA * alpha);
+	}
+
+	/**
+	 * WHAT: Draws a soft patch on the ground under a particle: a shadow, or a firefly's glow.
+	 * FUNCTION: Projects the spot on the ground beneath it and draws a soft puff there, squashed SHADOW_FLAT as tall,
+	 * strongest when the particle is near the ground and gone by SHADOW_HEIGHT.
+	 * WHY: Something casting a shadow or light on the ground shows how high it is, so it looks part of the world.
+	 * PRE: Client thread, while rendering; radius is in pixels; strength is 0 to 1.
+	 * POST: The patch is drawn, unless the spot below is off screen or behind a wall; g's transform is as it was.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void onGround(Graphics2D g, Particles.Particle p, double radius, int rgb, double strength)
+	{
 		Point below = project(p.x, p.y, 0);
 		if (below == null || occlusion.hides(p.x, p.y, below.getX(), below.getY()))
 		{
 			return;
 		}
-		double width = p.size * SHADOW_WIDTH;
-		double height = width * SHADOW_FLAT;
-		g.setColor(colour(SHADOW_COLOUR, SHADOW_ALPHA * alpha * (1 - Motion.clamp(p.z / SHADOW_HEIGHT))));
-		g.fill(new Ellipse2D.Double(below.getX() - width, below.getY() - height, width + width, height + height));
+		AffineTransform before = g.getTransform();
+		g.translate(below.getX(), below.getY());
+		g.scale(1, SHADOW_FLAT);
+		glow.soft(g, 0, 0, radius, rgb, strength * (1 - Motion.clamp(p.z / SHADOW_HEIGHT)));
+		g.setTransform(before);
 	}
 
 	/**
 	 * WHAT: Draws a short glowing trail behind a spark.
 	 * FUNCTION: For an EMBER, projects where it was TRAIL_SECONDS ago and draws a thin line from there to where it is
-	 * now, at TRAIL_ALPHA of its strength. Other kinds get none.
+	 * now, clear at the old end and TRAIL_ALPHA of its strength at the spark. Other kinds, and trails shorter than
+	 * TRAIL_MIN_PIXELS, get none.
 	 * WHY: Fast sparks leave a streak in the eye; a dot alone looks slow.
 	 * PRE: Client thread, while rendering; (x, y) is the spark's spot on screen.
-	 * POST: The trail is drawn, unless the old spot is off screen.
+	 * POST: The trail is drawn, unless the old spot is off screen. guardedDraw() puts back the paint and stroke.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
@@ -804,8 +1026,13 @@ class WorldOverlay extends Overlay
 		{
 			return;
 		}
+		if (Math.hypot(x - was.getX(), y - was.getY()) < TRAIL_MIN_PIXELS)
+		{
+			return;
+		}
 		g.setStroke(new BasicStroke(TRAIL_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-		g.setColor(colour(rgb, alpha * TRAIL_ALPHA));
+		g.setPaint(new GradientPaint((float) was.getX(), (float) was.getY(), colour(rgb, 0), (float) x, (float) y,
+			colour(rgb, alpha * TRAIL_ALPHA)));
 		g.draw(new Line2D.Double(was.getX(), was.getY(), x, y));
 	}
 

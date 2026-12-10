@@ -39,8 +39,8 @@ import java.util.Random;
  * 1. burst() throws a handful out from a footstep, drift() sets one floating on its own path, wander() sets one
  *    snaking about, or single() places a still one;
  * 2. update() moves it a bit every frame and lets gravity pull it down;
- * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones, once it sinks into
- *    the ground).
+ * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones other than leaves, once
+ *    it sinks into the ground; a leaf lies there, still, until its time is up).
  * Every burst kind has a named Spray tuning in SPRAY_TABLE, so burst() holds no numbers of its own.
  * WHY: Particles are the cheap, lively part of every effect. They move by real seconds, so they look the same at
  * any frame rate.
@@ -61,6 +61,8 @@ final class Particles
 	static final double MAX_STEP = 0.1;
 	/** How much sideways speed a falling particle keeps when it hits the ground. */
 	static final double SKID_KEEP = 0.5;
+	/** How much sideways speed a leaf keeps when it lands: none, so it lies where it fell. */
+	static final double LEAF_SKID_KEEP = 0;
 	/** The widest random spin a particle gets, in radians per second (from -MAX_SPIN to +MAX_SPIN). */
 	static final double MAX_SPIN = 7;
 	/** One full circle, in radians: bursts fly out in any direction around it. */
@@ -341,8 +343,8 @@ final class Particles
 	 * 3. gravity slows its rise (or speeds its fall);
 	 * 4. a wanderer (butterfly or firefly) turns by its spin, swinging from one way to the other over time, and
 	 *    then every particle moves by its speed;
-	 * 5. if something falling hits the ground, it stops there and skids a little; a floating one sinking into the
-	 *    ground (a snowflake landing) is removed.
+	 * 5. if something falling hits the ground, it stops there and skids a little; a leaf stops dead and lies
+	 *    there; any other floating one sinking into the ground (a snowflake landing) is removed.
 	 * WHY: Called once a frame, using real time, so motion is smooth at any frame rate.
 	 * PRE: Client thread. dt is 0 or more; anything else is treated as 0.
 	 * POST: Particles have moved and aged; dead ones are gone.
@@ -377,17 +379,18 @@ final class Particles
 			p.z += p.vz * step;
 			if (p.z < 0)
 			{
-				if (p.gravity <= 0)
+				if (p.gravity <= 0 && p.kind != Kind.LEAF)
 				{
-					// A floating particle sinking into the ground has landed.
+					// A floating particle sinking into the ground has landed; a leaf stays to lie there.
 					it.remove();
 					continue;
 				}
 				// Things that fall stop on the ground and slide a little.
 				p.z = 0;
 				p.vz = 0;
-				p.vx *= SKID_KEEP;
-				p.vy *= SKID_KEEP;
+				double keep = p.kind == Kind.LEAF ? LEAF_SKID_KEEP : SKID_KEEP;
+				p.vx *= keep;
+				p.vy *= keep;
 			}
 		}
 	}
