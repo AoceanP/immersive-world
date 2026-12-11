@@ -28,7 +28,6 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import net.runelite.api.Constants;
 import net.runelite.api.WorldView;
 
 /**
@@ -571,7 +570,7 @@ class Ambience
 
 	/**
 	 * WHAT: Whether the game marks a scene tile as under a roof.
-	 * FUNCTION: Reads the tile's settings on the view's plane and checks Constants.TILE_FLAG_UNDER_ROOF.
+	 * FUNCTION: Passes the view's tile settings and plane to Occlusion.underRoof().
 	 * WHY: Indoor dust should stay inside, not drift over the street outside the window.
 	 * PRE: Client thread; view isn't null.
 	 * POST: Nothing changes.
@@ -580,14 +579,7 @@ class Ambience
 	 */
 	private static boolean underRoof(WorldView view, int sceneX, int sceneY)
 	{
-		byte[][][] settings = view.getTileSettings();
-		int plane = view.getPlane();
-		if (settings == null || plane < 0 || plane >= settings.length || sceneX < 0 || sceneY < 0
-			|| sceneX >= settings[plane].length || sceneY >= settings[plane][sceneX].length)
-		{
-			return false;
-		}
-		return (settings[plane][sceneX][sceneY] & Constants.TILE_FLAG_UNDER_ROOF) != 0;
+		return Occlusion.underRoof(view.getTileSettings(), view.getPlane(), sceneX, sceneY);
 	}
 
 	/**

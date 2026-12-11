@@ -57,8 +57,8 @@ import org.slf4j.LoggerFactory;
  * 2. lets Footsteps play this frame's steps, Ambience add this frame's weather and breath, Caves add drips, bats
  *    and mist underground, and Scenery add its leaves, smoke, mist, spores and torch dust;
  * 3. moves the particles and ages the marks;
- * 4. gathers the walls and objects nearby (Occlusion), then lays each mark flat on the ground in perspective and
- *    draws each particle in its kind's style, skipping anything hidden behind a wall or object.
+ * 4. gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), then lays each mark flat on
+ *    the ground in perspective and draws each particle in its kind's style, skipping anything hidden behind them.
  * Soft puffs and lights come from Glow's baked pictures. The Particle quality setting picks the extras: LOW draws
  * plain soft puffs, MEDIUM adds white-hot lights, glint halos and colours that change with age, and HIGH adds
  * shadows under leaves and butterflies, fireflies' glow on the ground, spark trails and eight-point glints.
@@ -369,8 +369,8 @@ class WorldOverlay extends Overlay
 	 * 1. Works out dt from the last frame.
 	 * 2. Plays footsteps, then spawns ambience, breath, caves and scenery around you (around your boat when sailing).
 	 * 3. Moves particles and ages marks.
-	 * 4. Gathers the walls and objects nearby (Occlusion), then draws marks, then particles, each through
-	 *    guardedDraw(); anything behind a wall or object is skipped.
+	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach,
+	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped.
 	 * The Particle quality sets the particle limit and how much is drawn.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
@@ -434,7 +434,7 @@ class WorldOverlay extends Overlay
 		{
 			return null;
 		}
-		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY()));
+		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), scenery.radius()));
 		double yaw = cameraAngle(client.getCameraYaw());
 		yawCos = Math.cos(yaw);
 		yawSin = Math.sin(yaw);

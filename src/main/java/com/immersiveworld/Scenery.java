@@ -34,6 +34,7 @@ import javax.inject.Singleton;
 import net.runelite.api.Client;
 import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
+import net.runelite.api.Model;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
@@ -652,22 +653,56 @@ class Scenery
 
 	/**
 	 * WHAT: How tall an object is.
-	 * FUNCTION: Uses the model's height when it has one above 0, otherwise the source's default, then clamps
-	 * it to MIN_TOP..MAX_TOP.
+	 * FUNCTION: Uses the height the object reports when it's above 0. Animated objects, such as many torches,
+	 * can report no height, so it then measures the shape the object would draw through meshHeight(). If that
+	 * gives nothing either, it uses the source's default. The result is clamped to MIN_TOP..MAX_TOP.
 	 * WHY: Leaves should fall from the canopy and smoke rise from the flame, whatever size the object is.
-	 * PRE: None; model may be null.
+	 * PRE: Client thread when model isn't null; model may be null.
 	 * POST: Nothing changes.
 	 * RETURN: the top, in local units
 	 * THROWS: Nothing.
 	 */
 	static double topOf(Source source, Renderable model)
 	{
-		int height = model == null ? 0 : model.getModelHeight();
+		int height = 0;
+		if (model != null)
+		{
+			height = model.getModelHeight();
+			if (height <= 0)
+			{
+				height = meshHeight(model.getModel());
+			}
+		}
 		if (height <= 0)
 		{
 			height = defaultTop(source);
 		}
 		return Math.max(MIN_TOP, Math.min(MAX_TOP, height));
+	}
+
+	/**
+	 * WHAT: How far a model's shape reaches above its base.
+	 * FUNCTION: Finds the lowest vertex height; the game counts heights downwards, so the top is its negative.
+	 * WHY: Animated objects can report no height, but their shape is there to measure.
+	 * PRE: None; mesh may be null.
+	 * POST: Nothing changes.
+	 * RETURN: the height in local units, or 0 when there's no shape
+	 * THROWS: Nothing.
+	 */
+	static int meshHeight(Model mesh)
+	{
+		float[] heights = mesh == null ? null : mesh.getVerticesY();
+		if (heights == null)
+		{
+			return 0;
+		}
+		float top = 0;
+		int count = Math.min(mesh.getVerticesCount(), heights.length);
+		for (int i = 0; i < count; i++)
+		{
+			top = Math.min(top, heights[i]);
+		}
+		return Math.round(-top);
 	}
 
 	/**

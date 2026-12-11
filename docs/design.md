@@ -71,6 +71,27 @@ leaves); a bat (about one every 8 s) starts near the edge and wanders across; co
 `Scenery` adds glowing `SPORE` specks from objects named fungus, fungi, mushroom or toadstool, and warm specks of
 dust around its fires and torches. Drips and bats fade at the range's edge like the weather.
 
+## Hiding behind things (1.4.1)
+
+The overlay paints over the finished scene, so `Occlusion` decides what an effect is behind. Each frame it keeps
+screen shapes out to one tile past the scenery's reach (at least 8 tiles):
+
+- walls and game objects on your floor, plus walls, game objects and floor tiles on every floor above that the
+  game draws. Roofs and the tops of tall buildings sit on the upper floors. The game hides those floors while you
+  or the camera stand on a tile under a roof, and so does the Hide roofs option or a roof removal plugin; then
+  only your floor counts.
+- raised ground on your floor: bridges (docks) and tiles whose highest corner stands more than half a tile
+  above the lowest corner around them (cliffs, mounds). Flat ground and gentle slopes are skipped.
+- the walls, objects and deck tiles of each boat within reach. Each boat is its own world view, measured from
+  where it sits on the main map.
+
+Shapes that miss the canvas are dropped. An effect is hidden when its screen point is inside a shape nearer the
+camera by more than the margin: half a tile for walls and objects, a whole tile for ground and decks, so the tile
+an effect lies on never hides it.
+
+Animated objects, such as many torches, can report no height, so `Scenery.topOf()` measures their shape
+instead, and smoke rises from the flame rather than the base.
+
 ## Reading the ground
 
 `Ground` reads a scene tile the way the renderer does:
@@ -135,7 +156,7 @@ underground, spores and torch dust) from random spots, at a rate per spot with a
 | `Scenery.java` | Finds trees, fires, fountains and fungus near you by name; spawns leaves, smoke, sparks, mist, spores and torch dust. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
-| `Occlusion.java` | Walls' and objects' screen shapes and camera distance each frame; skips effects hidden behind them. |
+| `Occlusion.java` | Screen shapes and camera distance each frame of walls and objects (your floor and the drawn floors above), raised ground, docks and boats; skips effects hidden behind them. |
 | `Glow.java` | Bakes one soft picture per colour (puff or white-hot light), up to 128 cached, and stretches it over each particle. |
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
