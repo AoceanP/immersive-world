@@ -24,20 +24,26 @@
  */
 package com.immersiveworld;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
 /**
- * WHAT: Cave life: water dripping from the ceiling, bats flitting past, and damp mist on the floor.
+ * WHAT: Cave life: water dripping from the ceiling, bats flitting past, fish in cave pools, and damp mist on the floor.
  * FUNCTION:
- * 1. The plugin calls setUnderground() once a game tick with whether you're under the surface (see isUnderground(int)).
+ * 1. The plugin calls setUnderground() once a game tick with whether you're under the surface (see isUnderground(int)),
+ *    and survey() with the water tiles Ambience found, keeping the middles of real pools for fish.
  * 2. spawn() runs every frame; while you're underground and Cave life is on it adds particles. Drips fall from ceiling
  *    height anywhere in the ambience's spawn area and stay a moment on the ground for the overlay's splash ring; bats
  *    start near the edge of that area and flit across it; mist puffs hug the floor and drift slowly in still air.
+ *    In pools, fish leap (Particles.leap()).
  * Fungus spores and dust in torch light come from objects, so Scenery makes those.
  * WHY: Caves had nothing of their own; the ground there is plain, so the world felt still the moment you went down.
  * PRE: Client thread. Positions are local units.
- * POST: Remembers whether you're underground and the spawn timers.
+ * POST: Remembers whether you're underground, the pool tiles and the spawn timers.
  * RETURN: Not applicable.
  * THROWS: Not applicable; see each method.
  */
@@ -81,6 +87,18 @@ class Caves
 	static final float BAT_SIZE = 8f;
 	static final int BAT_COLOUR = 0x4E4047;
 
+	// Fish, only in pools the survey found.
+	/** Fish leaps per second for each pool tile, and the most per second in all at the normal range. */
+	static final double FISH_PER_TILE = 0.05;
+	static final double FISH_MAX_RATE = 0.25;
+	/** How long a fish's splash ring lasts after it lands, in seconds. */
+	static final double FISH_SPLASH_SECONDS = 0.6;
+	/** Fish size (half its length in pixels, before Lens) and colour: a trout's pale belly; the overlay paints it. */
+	static final float FISH_SIZE = 4.5f;
+	static final int FISH_COLOUR = 0xE4DCC0;
+	/** Tile coordinates are packed as x times this plus y to look tiles up; scenes are far smaller. */
+	private static final long TILE_KEY_SPAN = 4096;
+
 	// Cave mist.
 	/** Mist puffs per second over the normal spawn area. */
 	static final double CAVE_MIST_RATE = 1;
@@ -98,10 +116,13 @@ class Caves
 	static final int CAVE_MIST_COLOUR = 0x9AA6B0;
 
 	private boolean underground;
+	// The middles of pools from the last survey, where fish live.
+	private final List<double[]> pool = new ArrayList<>();
 	// Spawn timers: part-particles carried from frame to frame, so slow rates still add up.
 	private double dripDue;
 	private double batDue;
 	private double mistDue;
+	private double fishDue;
 
 	/**
 	 * WHAT: Whether a world y is under the surface.
@@ -162,7 +183,7 @@ class Caves
 
 	/**
 	 * WHAT: Forgets where you were.
-	 * FUNCTION: Drops the flag and every timer.
+	 * FUNCTION: Drops the flag, the pool tiles and every timer.
 	 * WHY: For logging out, hopping or a new area.
 	 * PRE: Client thread.
 	 * POST: Nothing spawns until setUnderground(true).
@@ -172,9 +193,71 @@ class Caves
 	void clear()
 	{
 		underground = false;
+		pool.clear();
 		dripDue = 0;
 		batDue = 0;
 		mistDue = 0;
+		fishDue = 0;
+	}
+
+	/**
+	 * WHAT: Notes where the water is.
+	 * FUNCTION: Keeps for fish only the water tiles whose four neighbours are all water too: the middle of a pool.
+	 * WHY: A fish leaping out of a one-tile puddle, or landing on rock, would look wrong. A middle tile has water all
+	 * round: a leap that starts and ends inside it stays over water.
+	 * PRE: Client thread; tile centres are in local units, as Ambience gives them.
+	 * POST: The fish tiles are replaced.
+	 * RETURN: Nothing.
+	 * THROWS: NullPointerException if water is null.
+	 */
+	void survey(List<double[]> water)
+	{
+		Checks.notNull(water, "water");
+		pool.clear();
+		Set<Long> wet = new HashSet<>();
+		for (double[] tile : water)
+		{
+			wet.add(keyOf(tile[0], tile[1]));
+		}
+		double step = Ground.TILE_SIZE;
+		for (double[] tile : water)
+		{
+			double x = tile[0];
+			double y = tile[1];
+			if (wet.contains(keyOf(x + step, y)) && wet.contains(keyOf(x - step, y)) && wet.contains(keyOf(x, y + step))
+				&& wet.contains(keyOf(x, y - step)))
+			{
+				pool.add(tile);
+			}
+		}
+	}
+
+	/**
+	 * WHAT: How many pool tiles fish may use.
+	 * FUNCTION: The size of the list from survey().
+	 * WHY: For tests.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the number of pool middles
+	 * THROWS: Nothing.
+	 */
+	int poolTiles()
+	{
+		return pool.size();
+	}
+
+	/**
+	 * WHAT: A whole-tile key for a spot.
+	 * FUNCTION: Its tile x times TILE_KEY_SPAN plus its tile y.
+	 * WHY: Lets survey() look up a neighbour tile at once.
+	 * PRE: x and y are local units within a scene.
+	 * POST: Nothing changes.
+	 * RETURN: the key
+	 * THROWS: Nothing.
+	 */
+	private static long keyOf(double x, double y)
+	{
+		return (long) Math.floor(x / Ground.TILE_SIZE) * TILE_KEY_SPAN + (long) Math.floor(y / Ground.TILE_SIZE);
 	}
 
 	/**
@@ -183,8 +266,11 @@ class Caves
 	 * timer (step is dt capped at Particles.MAX_STEP) and makes a particle for each whole one, up to perFrame():
 	 * - drips: fall straight down from ceiling height anywhere within spawnArea(), then rest DRIP_RING_SECONDS;
 	 * - bats: start BAT_EDGE of the way out in any direction and wander across, about through you;
-	 * - mist: wide cool puffs along the floor, drifting slowly.
-	 * Otherwise every timer drops to 0. Nothing is added while the ambient share of the limit is full.
+	 * - mist: wide cool puffs along the floor, drifting slowly;
+	 * - fish leaps: from a random pool middle within the spawn area (a pick further out is skipped, as it would be
+	 *   faded out), leaping across it so the leap starts and ends inside the tile.
+	 * The fish rate grows with how many pool tiles there are, capped (times area()). Otherwise every timer drops to 0.
+	 * Nothing is added while the ambient share of the limit is full.
 	 * WHY: Shares the ambience's range, so caves reach as far as the weather does.
 	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal).
 	 * POST: Particles may be added; timers move on.
@@ -200,6 +286,7 @@ class Caves
 			dripDue = 0;
 			batDue = 0;
 			mistDue = 0;
+			fishDue = 0;
 			return;
 		}
 		if (!Ambience.hasAmbientRoom(particles))
@@ -237,5 +324,34 @@ class Caves
 				particles.between(-CAVE_MIST_DRIFT, CAVE_MIST_DRIFT), particles.between(0, CAVE_MIST_RISE),
 				particles.between(CAVE_MIST_SHORT, CAVE_MIST_LONG), CAVE_MIST_SIZE, CAVE_MIST_COLOUR);
 		}
+		double fishRate = Math.min(FISH_MAX_RATE * ambience.area(), pool.size() * FISH_PER_TILE);
+		fishDue = pool.isEmpty() ? 0 : fishDue + fishRate * amount * step;
+		for (int i = 0; fishDue >= 1 && i < most; i++, fishDue--)
+		{
+			double[] tile = poolTile(particles);
+			if (Math.max(Math.abs(tile[0] - x), Math.abs(tile[1] - y)) > reach)
+			{
+				continue;
+			}
+			double heading = particles.between(0, Particles.FULL_CIRCLE);
+			double back = Particles.FISH_LEAP_DISTANCE / 2;
+			particles.leaper(Particles.Kind.FISH, tile[0] - Math.cos(heading) * back,
+				tile[1] - Math.sin(heading) * back, heading, Particles.FISH_LEAP_SECONDS + FISH_SPLASH_SECONDS,
+				FISH_SIZE, FISH_COLOUR);
+		}
+	}
+
+	/**
+	 * WHAT: A random pool middle from the last survey.
+	 * FUNCTION: Picks one of the pool tiles evenly.
+	 * WHY: Every leap starts from one.
+	 * PRE: Client thread; there is at least one pool tile.
+	 * POST: Uses one random number.
+	 * RETURN: the tile's middle { x, y }, in local units
+	 * THROWS: Nothing.
+	 */
+	private double[] poolTile(Particles particles)
+	{
+		return pool.get((int) particles.between(0, pool.size()) % pool.size());
 	}
 }

@@ -35,10 +35,10 @@ import java.util.Random;
  * WHAT: All the little specks the ground throws up, plus the drifting ambience, the living world and still glints.
  * FUNCTION: Footsteps throw up dust, snow powder, grass flecks, grains, grit and splash droplets; ambience adds
  * snowflakes, sand wisps, pollen, embers, glints, mist, dust and breath; the scenery adds leaves, smoke, sparks,
- * spores and torch dust; caves add drips and bats; butterflies, fireflies and bats wander. A particle's life
+ * spores and torch dust; caves add drips, bats and fish; butterflies, fireflies and bats wander. A particle's life
  * has three steps:
  * 1. burst() throws a handful out from a footstep, drift() sets one floating on its own path, wander() sets one
- *    snaking about, or single() places a still one;
+ *    snaking about, single() places a still one, or leaper() sets a fish leaping;
  * 2. update() moves it a bit every frame and lets gravity pull it down;
  * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones other than leaves and
  *    drips, once it sinks into the ground; a leaf or drip lies there, still, until its time is up).
@@ -66,6 +66,14 @@ final class Particles
 	static final double LEAF_SKID_KEEP = 0;
 	/** The widest random spin a particle gets, in radians per second (from -MAX_SPIN to +MAX_SPIN). */
 	static final double MAX_SPIN = 7;
+	// Fish: a leaper leaps once and its splash ring follows.
+	/** How long a fish's leap takes, in seconds. */
+	static final double FISH_LEAP_SECONDS = 0.7;
+	/** How far a fish leaps and how high, in local units. */
+	static final double FISH_LEAP_DISTANCE = 70;
+	static final double FISH_LEAP_HEIGHT = 55;
+	/** done * (1 - done) is at most 0.25, halfway through, so four times it tops out at 1. */
+	static final double PARABOLA_PEAK = 4;
 	/** One full circle, in radians: bursts fly out in any direction around it. */
 	static final double FULL_CIRCLE = 2 * Math.PI;
 	/** The fastest a wandering particle turns, in radians per second (from -MAX_TURN to +MAX_TURN). */
@@ -77,8 +85,8 @@ final class Particles
 	 * WHAT: Every kind of particle.
 	 * FUNCTION: The kind decides how it flies (its Spray, for bursts) and how it looks in the overlay. DUST to
 	 * DROPLET are footstep bursts (DUST and POWDER also drift in arrival rings); FLAKE, WISP, MOTE, EMBER, LEAF,
-	 * SMOKE, MIST, BREATH, DRIP and SPORE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; GLINT stays
-	 * still. LEAF and DRIP rest on the ground when they land, for the rest of their life.
+	 * SMOKE, MIST, BREATH, DRIP and SPORE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; FISH leap
+	 * (see leap()); GLINT stays still. LEAF and DRIP rest on the ground when they land, for the rest of their life.
 	 * WHY: Effects can just say "a burst of DUST" instead of spelling out every number.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -88,7 +96,7 @@ final class Particles
 	enum Kind
 	{
 		DUST, POWDER, FLECK, GRAIN, GRIT, DROPLET, FLAKE, WISP, MOTE, EMBER, GLINT, LEAF, SMOKE, BUTTERFLY, FIREFLY,
-		MIST, BREATH, DRIP, BAT, SPORE
+		MIST, BREATH, DRIP, BAT, SPORE, FISH
 	}
 
 	/**
@@ -173,7 +181,7 @@ final class Particles
 
 	/**
 	 * WHAT: One particle: its kind, where it is, how fast it's going, its gravity, lifetime, age, spin, sway phase,
-	 * size and colour.
+	 * size, colour and start spot.
 	 * FUNCTION: Plain fields that update() changes every frame.
 	 * WHY: Plain fields keep the per-frame update fast, since hundreds can be alive at once.
 	 * PRE: Not applicable.
@@ -204,10 +212,13 @@ final class Particles
 		final double spin;
 		final double phase;
 		final float size;
+		// Where it was made, across the ground; leapers are placed from here so they never stray.
+		final double startX;
+		final double startY;
 
 		/**
 		 * WHAT: Makes a particle that's ready to fly on its own.
-		 * FUNCTION: Stores every value given.
+		 * FUNCTION: Stores every value given, and the start spot.
 		 * WHY: burst(), drift() and single() set the numbers once, then it looks after itself.
 		 * PRE: life is more than 0. Speeds are local units per second; gravity is local units per second per second.
 		 * POST: A new particle exists at age 0.
@@ -231,6 +242,8 @@ final class Particles
 			this.spin = spin;
 			this.phase = phase;
 			this.size = size;
+			this.startX = x;
+			this.startY = y;
 		}
 
 		/**
@@ -342,10 +355,11 @@ final class Particles
 	 * FUNCTION: Using one iterator, so removing is safe:
 	 * 1. the step is capped at MAX_STEP, so a frozen or minimised client doesn't fling everything away;
 	 * 2. each particle ages, and is removed if its life is over;
-	 * 3. gravity slows its rise (or speeds its fall);
-	 * 4. a wanderer (butterfly, firefly or bat) turns by its spin, swinging from one way to the other over time,
+	 * 3. a FISH is placed by its age from its start spot (leap()), and nothing more happens to it;
+	 * 4. gravity slows its rise (or speeds its fall);
+	 * 5. a wanderer (butterfly, firefly or bat) turns by its spin, swinging from one way to the other over time,
 	 *    and then every particle moves by its speed;
-	 * 5. if something falling hits the ground, it stops there and skids a little; a leaf or drip stops dead and
+	 * 6. if something falling hits the ground, it stops there and skids a little; a leaf or drip stops dead and
 	 *    lies there; any other floating one sinking into the ground (a snowflake landing) is removed.
 	 * WHY: Called once a frame, using real time, so motion is smooth at any frame rate.
 	 * PRE: Client thread. dt is 0 or more; anything else is treated as 0.
@@ -364,6 +378,11 @@ final class Particles
 			if (p.age >= p.life)
 			{
 				it.remove();
+				continue;
+			}
+			if (leaps(p.kind))
+			{
+				leap(p);
 				continue;
 			}
 			p.vz -= p.gravity * step;
@@ -493,6 +512,84 @@ final class Particles
 		}
 		live.add(new Particle(kind, x, y, z, Math.cos(heading) * speed, Math.sin(heading) * speed, 0, 0, life, rgb,
 			between(-MAX_TURN, MAX_TURN), between(0, FULL_CIRCLE), size));
+	}
+
+	/**
+	 * WHAT: Sets one fish leaping from a spot.
+	 * FUNCTION: Builds a still Particle whose phase is its heading; update() then places it with leap().
+	 * WHY: Fish move on fixed arcs from where they start, not on a speed, so they stay in their pool.
+	 * PRE: Client thread. heading is radians; life is in seconds.
+	 * POST: One particle is added, unless the cap is hit.
+	 * RETURN: Nothing.
+	 * THROWS: NullPointerException if kind is null; IllegalArgumentException if life isn't a number above 0.
+	 */
+	void leaper(Kind kind, double x, double y, double heading, double life, float size, int rgb)
+	{
+		if (!hasRoom())
+		{
+			return;
+		}
+		live.add(new Particle(kind, x, y, 0, 0, 0, 0, 0, life, rgb, 0, heading, size));
+	}
+
+	/**
+	 * WHAT: Whether a kind leaps on a fixed arc.
+	 * FUNCTION: True for FISH.
+	 * WHY: update() places these with leap() instead of moving them by their speed.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true for leaping fish
+	 * THROWS: Nothing.
+	 */
+	static boolean leaps(Kind kind)
+	{
+		return kind == Kind.FISH;
+	}
+
+	/**
+	 * WHAT: How far through its leap a fish is.
+	 * FUNCTION: Its age over FISH_LEAP_SECONDS, held at 1 once it's back in the water (while its splash fades).
+	 * WHY: Shared by leap() and the overlay, which tilts the fish over the leap and draws a ring as it lands.
+	 * PRE: p is a FISH.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	static double leapProgress(Particle p)
+	{
+		return Math.min(1, p.age / FISH_LEAP_SECONDS);
+	}
+
+	/**
+	 * WHAT: How long ago a fish landed back in the water.
+	 * FUNCTION: The time since the end of its leap, or -1 while it's in the air.
+	 * WHY: The overlay draws a splash where it lands, fading over a short time.
+	 * PRE: p is a FISH.
+	 * POST: Nothing changes.
+	 * RETURN: seconds since landing, or -1 in the air
+	 * THROWS: Nothing.
+	 */
+	static double sinceLanding(Particle p)
+	{
+		return leapProgress(p) < 1 ? -1 : p.age - FISH_LEAP_SECONDS;
+	}
+
+	/**
+	 * WHAT: Places a fish on its arc.
+	 * FUNCTION: Works from its age, not its speed: FISH_LEAP_DISTANCE along its heading from its start over the
+	 * leap, with height following a parabola up to FISH_LEAP_HEIGHT, and 0 after.
+	 * WHY: Placing from the start spot is exact frame to frame, so leaps that start and end in the pool never stray.
+	 * PRE: p is a FISH.
+	 * POST: p's x, y and z are set.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	static void leap(Particle p)
+	{
+		double done = leapProgress(p);
+		p.x = p.startX + Math.cos(p.phase) * FISH_LEAP_DISTANCE * done;
+		p.y = p.startY + Math.sin(p.phase) * FISH_LEAP_DISTANCE * done;
+		p.z = PARABOLA_PEAK * FISH_LEAP_HEIGHT * done * (1 - done);
 	}
 
 	/**

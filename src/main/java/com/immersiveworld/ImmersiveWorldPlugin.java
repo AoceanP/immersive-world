@@ -51,7 +51,7 @@ import org.slf4j.LoggerFactory;
  * WHAT: Immersive World: the ground reacts as you move, the weather follows the ground, and the world comes alive.
  * FUNCTION: Grass flecks, dust and snow powder kick up from your steps, snow and sand keep your footprints, water
  * ripples and teleports land with a ring of dust; trees drop leaves, fires smoke, butterflies and fireflies wander, and
- * caves drip and flutter.
+ * caves drip, flutter and splash.
  * 1. startUp() adds the world overlay (which plays footsteps, ambience and scenery each frame) and the debug overlays.
  * 2. onGameTick surveys the ground and the scenery around you for the ambience and living world.
  * 3. onGameStateChanged clears everything when a new area loads, so effects never float in the wrong place.
@@ -230,10 +230,11 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing) and passes the Particle range, kept within its
 	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
 	 * ground around it and Scenery.refresh() finds the trees, fires, fountains and fungus. Caves learns whether your
-	 * world spot is underground. With the debug grid on, the tile under you is logged once per new floor mix.
+	 * world spot is underground and, while you are, keeps the pools for fish. With the debug grid on, the tile under
+	 * you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
-	 * POST: The ambience and scenery surveys are fresh, and Caves knows whether you're underground.
+	 * POST: The ambience and scenery surveys are fresh, and so is the pool survey while Cave life is on underground.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; see safely().
 	 */
@@ -261,6 +262,10 @@ public class ImmersiveWorldPlugin extends Plugin
 			caves.setUnderground(world != null && Caves.isUnderground(world.getY()));
 			ambience.refresh(ground, view, here.getSceneX(), here.getSceneY());
 			scenery.refresh(view, here.getSceneX(), here.getSceneY());
+			if (config.caveLife() && caves.isUnderground())
+			{
+				caves.survey(ambience.getWater());
+			}
 			if (config.surfaceGrid())
 			{
 				Ground.Reading reading = ground.read(view, here.getSceneX(), here.getSceneY());

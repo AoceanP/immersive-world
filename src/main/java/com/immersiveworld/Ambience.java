@@ -25,6 +25,7 @@
 package com.immersiveworld;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -414,6 +415,20 @@ class Ambience
 	}
 
 	/**
+	 * WHAT: The centres of the open water tiles from the last survey.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: Caves puts fish only in pools the survey really found.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the tile centres, in local units
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getWater()
+	{
+		return Collections.unmodifiableList(water);
+	}
+
+	/**
 	 * WHAT: Sets how far the ambience reaches.
 	 * FUNCTION: Stores the scale; surveyRadius(), spawnArea(), area() and perFrame() follow it.
 	 * WHY: The Particle range setting, read once a tick by the plugin.
@@ -442,7 +457,8 @@ class Ambience
 	}
 
 	/**
-	 * WHAT: How far from you snow, wisps, pollen, ash, butterflies, drips and bats appear now, in local units each way.
+	 * WHAT: How far from you snow, wisps, pollen, ash, butterflies, drips, bats and fish appear now, in local
+	 * units each way.
 	 * FUNCTION: SPAWN_AREA times the range.
 	 * WHY: The overlay also fades those particles out towards this edge, so the square they fill has no hard rim.
 	 * PRE: None.

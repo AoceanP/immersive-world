@@ -28,15 +28,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 
 /**
- * WHAT: Tests for cave life: what counts as underground, what spawns there, drips landing, spores and torch dust.
+ * WHAT: Tests for cave life: what counts as underground, what spawns there, drips, pool fish, spores and torch dust.
  * FUNCTION: Checks isUnderground(int) around UNDERGROUND_Y, runs Caves.spawn() above and below ground and with the
- * switch off, drops one drip and watches it land and rest, and runs Scenery's spores and torch dust.
+ * switch off, drops one drip and watches it land and rest, checks which water counts as a pool, that fish stay in
+ * their pool and leap in place, and runs Scenery's spores and torch dust.
  * WHY: Cave life must stay underground; a bat over Lumbridge or spores on the surface would look wrong.
  * PRE: None.
  * POST: Nothing changes.
@@ -64,6 +66,15 @@ public class CaveTest
 	private static final double FLOAT_TOLERANCE = 1e-6;
 	/** How long the Scenery test runs, as frames. */
 	private static final int SCENERY_FRAMES = 100;
+
+	/** The test pool: its side in tiles, the length of a one-tile-wide stream, and the tile its corner sits on. */
+	private static final int POOL_SIDE = 3;
+	private static final int STREAM_TILES = 6;
+	private static final int POOL_CORNER = 50;
+	/** Ten minutes of frames: enough for about twenty leaps, so fish head many ways. */
+	private static final int FISH_FRAMES = 12000;
+	/** Half a tile, in local units: a tile's middle is this far from each edge. */
+	private static final double HALF_TILE = Ground.TILE_SIZE / 2.0;
 
 	/**
 	 * WHAT: Underground starts at UNDERGROUND_Y.
@@ -136,6 +147,103 @@ public class CaveTest
 	}
 
 	/**
+	 * WHAT: Fish need a real pool.
+	 * FUNCTION: Surveys a 3 by 3 pool, a plus of five tiles, a line of STREAM_TILES tiles and two puddle tiles, and
+	 * checks how many pool tiles fish may use: only a middle with water all round counts.
+	 * WHY: A fish leaping from a puddle or a thin stream would land on rock.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void fishNeedAPool()
+	{
+		Caves caves = new Caves();
+		caves.survey(square(POOL_SIDE));
+		assertEquals(1, caves.poolTiles());
+		caves.survey(List.of(centre(1, 1), centre(0, 1), centre(2, 1), centre(1, 0), centre(1, 2)));
+		assertEquals(1, caves.poolTiles());
+		List<double[]> line = new ArrayList<>();
+		for (int i = 0; i < STREAM_TILES; i++)
+		{
+			line.add(centre(i, 0));
+		}
+		caves.survey(line);
+		assertEquals(0, caves.poolTiles());
+		caves.survey(List.of(centre(0, 0), centre(1, 0)));
+		assertEquals(0, caves.poolTiles());
+	}
+
+	/**
+	 * WHAT: Leaping fish come only with a pool, and never leave it.
+	 * FUNCTION: Runs Caves underground over a 3 by 3 pool for FISH_FRAMES frames, checking every frame that each
+	 * FISH is inside the pool's middle tile and never below the water, and that fish came and left the water.
+	 * WHY: A fish leaping onto the bank would look wrong.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void fishStayInTheirPool()
+	{
+		Caves caves = new Caves();
+		caves.setUnderground(true);
+		caves.survey(square(POOL_SIDE));
+		Ambience ambience = new Ambience();
+		Particles particles = new Particles(DICE_SEED);
+		double[] middle = centre(1, 1);
+		double peak = 0;
+		for (int i = 0; i < FISH_FRAMES; i++)
+		{
+			caves.spawn(particles, true, ambience, middle[0], middle[1], FRAME_SECONDS, NORMAL_SIZE);
+			for (Particles.Particle p : particles.getLive())
+			{
+				if (p.kind != Particles.Kind.FISH)
+				{
+					continue;
+				}
+				peak = Math.max(peak, p.z);
+				assertTrue(p.z >= 0);
+				int across = (int) Math.floor((p.x - middle[0] + HALF_TILE) / Ground.TILE_SIZE);
+				int down = (int) Math.floor((p.y - middle[1] + HALF_TILE) / Ground.TILE_SIZE);
+				assertEquals(0, across);
+				assertEquals(0, down);
+			}
+			particles.update(FRAME_SECONDS);
+		}
+		assertTrue(peak > 0);
+	}
+
+	/**
+	 * WHAT: A fish leaps across and lands.
+	 * FUNCTION: Places one FISH at the top of its leap and at its end, checking its height and where it lands.
+	 * WHY: It is placed from where it started, which is what keeps it in its pool.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void fishLeapInPlace()
+	{
+		Particles particles = new Particles(DICE_SEED);
+		particles.leaper(Particles.Kind.FISH, PLAYER_SPOT, PLAYER_SPOT, 0, Particles.FISH_LEAP_SECONDS
+			+ Caves.FISH_SPLASH_SECONDS, Caves.FISH_SIZE, Caves.FISH_COLOUR);
+		Particles.Particle fish = particles.getLive().get(0);
+		fish.age = Particles.FISH_LEAP_SECONDS / 2;
+		Particles.leap(fish);
+		assertEquals(Particles.FISH_LEAP_HEIGHT, fish.z, FLOAT_TOLERANCE);
+		assertTrue(Particles.sinceLanding(fish) < 0);
+		fish.age = Particles.FISH_LEAP_SECONDS + FRAME_SECONDS;
+		Particles.leap(fish);
+		assertEquals(0, fish.z, FLOAT_TOLERANCE);
+		assertEquals(PLAYER_SPOT + Particles.FISH_LEAP_DISTANCE, fish.x, FLOAT_TOLERANCE);
+		assertTrue(Particles.sinceLanding(fish) > 0);
+	}
+
+	/**
 	 * WHAT: Fungus is named, and spores and torch dust come only when switched on.
 	 * FUNCTION: Checks sourceOf() on fungus names (and that torches stay fires), then runs Scenery with a fungus and
 	 * a torch, first with the switches off and then on, counting SPORE specks.
@@ -187,6 +295,45 @@ public class CaveTest
 			particles.update(FRAME_SECONDS);
 		}
 		return seen;
+	}
+
+	/**
+	 * WHAT: The middle of a tile, in local units.
+	 * FUNCTION: Tile (x, y) from POOL_CORNER, times Ground.TILE_SIZE, plus HALF_TILE.
+	 * WHY: Ambience gives water tiles as their middles, so tests build them the same way.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: { x, y }
+	 * THROWS: Nothing.
+	 */
+	private static double[] centre(int x, int y)
+	{
+		return new double[]
+		{
+			(POOL_CORNER + x) * Ground.TILE_SIZE + HALF_TILE, (POOL_CORNER + y) * Ground.TILE_SIZE + HALF_TILE
+		};
+	}
+
+	/**
+	 * WHAT: A square of water tiles.
+	 * FUNCTION: Every centre() from (0, 0) to (side - 1, side - 1).
+	 * WHY: A pool for the fish tests.
+	 * PRE: side is 1 or more.
+	 * POST: Nothing changes.
+	 * RETURN: the tile middles
+	 * THROWS: Nothing.
+	 */
+	private static List<double[]> square(int side)
+	{
+		List<double[]> tiles = new ArrayList<>();
+		for (int x = 0; x < side; x++)
+		{
+			for (int y = 0; y < side; y++)
+			{
+				tiles.add(centre(x, y));
+			}
+		}
+		return tiles;
 	}
 
 	/**
