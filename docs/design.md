@@ -25,6 +25,7 @@ the game already draws and paints effects over the scene. It never changes the s
 | Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
 | Butterflies | 55% or more grass | Wanderers that snake about and flap |
 | Swamp life | Swamp water (texture 25) nearby | Blinking fireflies and low creeping mist |
+| Cave life | Underground: world y 9000 or more | Drips with splash rings, bats, floor mist; spores from fungus and dust in torch light |
 | Surface grid | Debug switch | Outlines each nearby tile in its ground colour; a box with the raw data under you |
 
 ## Look (1.1.0)
@@ -41,11 +42,11 @@ frame, so every quality uses it.
 
 ## Lens and range (1.3.0)
 
-At every quality, things tuned in pixels (flakes, sparks, grains, leaves, butterflies, fireflies, motes, glints and
-their shadows) are scaled by how many pixels a local unit covers where they are. The overlay projects a second point
-one tile to the side, along the camera's turn so it only moves across the screen, through the game's own projection,
-so the measure follows the zoom, the distance and GPU or CPU drawing alike. 0.35 pixels per unit draws them as tuned;
-the scale is kept between 0.6 and 1.8. Puffs are already sized in local units, and wisps are drawn between two
+At every quality, things tuned in pixels (flakes, sparks, grains, leaves, butterflies, fireflies, motes, glints, bats,
+drips, spores and their shadows) are scaled by how many pixels a local unit covers where they are. The overlay projects
+a second point one tile to the side, along the camera's turn so it only moves across the screen, through the game's own
+projection, so the measure follows the zoom, the distance and GPU or CPU drawing alike. 0.35 pixels per unit draws them
+as tuned; the scale is kept between 0.6 and 1.8. Puffs are already sized in local units, and wisps are drawn between two
 projected points, so they're left alone.
 
 **Particle range** (50% to 200%, key `particleRange`) scales the ambience survey (7 tiles), the spawn square (6
@@ -56,6 +57,19 @@ the roofed tiles found, not the square. Flakes, wisps, motes and butterflies fad
 square, which leaves default weather slightly fainter at its rim than 1.2.0. The camera's yaw is 14-bit (16384 to a
 turn, `Perspective.UNIT14`), unlike your 11-bit orientation. **Particle density** is the old Effect size; its key stays
 `effectSize` so saved settings carry over.
+
+## Caves (1.4.0)
+
+The game keeps nearly every dungeon, mine and cave on an underground copy of the map, 6400 tiles north of the
+surface, so `Caves.isUnderground(int)` is one rule: world y 9000 or more (from `WorldPoint.fromLocalInstance`, so
+instances count by their template). Places the game keeps elsewhere, such as the God Wars Dungeon and the Motherlode
+Mine, are not counted. Cave floors look like any other stone or dirt, so the ground can't tell a cave on its own.
+
+Underground, with Cave life on, `Caves` spawns over the ambience's spawn area and range: drips (6 a second) fall at
+650 units a second from ceiling height and rest 0.7 s on the ground for a splash ring (`Particles.rests()`, like
+leaves); a bat (about one every 8 s) starts near the edge and wanders across; cool mist puffs hug the floor.
+`Scenery` adds glowing `SPORE` specks from objects named fungus, fungi, mushroom or toadstool, and warm specks of
+dust around its fires and torches. Drips and bats fade at the range's edge like the weather.
 
 ## Reading the ground
 
@@ -74,9 +88,9 @@ open tile data (BSD 2-Clause). Readings are cached per scene and cleared on ever
 
 `Scenery` walks the tiles within 10 tiles of you each tick and reads their game objects, walls and decorations. It
 reads the name each object shows now (through impostors), skips words like dead, stump and unlit, and sorts it
-into a tree, fire or fountain, remembering the answer per name. It keeps at most 40 spots of each kind, with a
-height taken from the model. Each
-frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a rate per spot with a cap.
+into a tree, fire, fountain or fungus, remembering the answer per name. It keeps at most 40 spots of each kind,
+with a height taken from the model. Each frame it spawns leaves, smoke, sparks, mist and droplets (and,
+underground, spores and torch dust) from random spots, at a rate per spot with a cap.
 
 ## How a step becomes an effect
 
@@ -116,8 +130,9 @@ frame it spawns leaves, smoke, sparks, mist and droplets from random spots, at a
 | `Walker.java` | Pure logic: positions to steps, feet, running and arrivals. Fully unit tested. |
 | `Effects.java` | The recipe for every step, arrival and shore ripple. |
 | `Footsteps.java` | Walkers for you and others; plays steps and shore ripples. |
+| `Caves.java` | Knows whether you're underground; spawns drips, bats and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
-| `Scenery.java` | Finds trees, fires and fountains near you by name; spawns leaves, smoke, sparks and mist. |
+| `Scenery.java` | Finds trees, fires, fountains and fungus near you by name; spawns leaves, smoke, sparks, mist, spores and torch dust. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
 | `Occlusion.java` | Walls' and objects' screen shapes and camera distance each frame; skips effects hidden behind them. |

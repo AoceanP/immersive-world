@@ -43,10 +43,11 @@ import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 
 /**
- * WHAT: The living scenery around you: leaves falling from trees, smoke and sparks from fires, mist at fountains.
+ * WHAT: The living scenery around you: leaves falling from trees, smoke and sparks from fires, mist at fountains,
+ * and underground, spores from fungus and dust in torch light.
  * FUNCTION:
  * 1. refresh() looks at the objects within radius() once a game tick, names each one with sourceOf(), and
- *    keeps the trees, fires and fountains as Spots with their centre and top.
+ *    keeps the trees, fires, fountains and fungus as Spots with their centre and top.
  * 2. spawn() runs every frame and adds particles at each source's rate, from a random spot of that source.
  * WHY: The ground makes the world answer your steps; the scenery makes it move on its own. Reading the objects the
  * game already draws means every tree and torch in the game joins in, with no list of places.
@@ -72,6 +73,8 @@ class Scenery
 	};
 	/** Trees the game sometimes names without the word "tree". */
 	private static final List<String> BARE_TREES = List.of("oak", "willow", "maple", "yew", "teak", "mahogany");
+	/** Words that name a fungus. */
+	private static final List<String> FUNGUS_WORDS = List.of("fungus", "fungi", "mushroom", "toadstool");
 
 	// Falling leaves.
 	/** Leaves per second for each tree nearby, and the most per second in all. */
@@ -165,9 +168,45 @@ class Scenery
 	/** Fountain mist colour: a pale blue-white. */
 	static final int FOUNTAIN_MIST_COLOUR = 0xE8F4FF;
 
+	// Underground: fungus spores and dust in torch light, both drawn as glowing SPORE specks.
+	/** A fungus's top when its model doesn't say, in local units. */
+	static final int FUNGUS_TOP = 50;
+	/** Spores per second for each fungus nearby, and the most per second in all. */
+	static final double SPORES_PER_FUNGUS = 0.8;
+	static final double SPORE_MAX_RATE = 8;
+	/** How far from a fungus's middle spores may start, either way on each axis, in local units. */
+	static final double SPORE_REACH = 40;
+	/** Spore rise speed range and sideways drift either way, in local units per second. */
+	static final double SPORE_RISE_LOW = 10;
+	static final double SPORE_RISE_HIGH = 25;
+	static final double SPORE_DRIFT = 8;
+	/** Spore life range, in seconds. */
+	static final double SPORE_SHORT = 3;
+	static final double SPORE_LONG = 5;
+	/** Spore size (core radius in pixels, before Lens) and colour: a pale glowing green. */
+	static final float SPORE_SIZE = 1.6f;
+	static final int SPORE_COLOUR = 0x8FF0C4;
+	/** Dust specks per second for each torch or fire nearby, and the most per second in all. */
+	static final double DUST_PER_TORCH = 1.5;
+	static final double TORCH_DUST_MAX_RATE = 10;
+	/** How far from a torch's middle dust may hang, either way on each axis, in local units. */
+	static final double TORCH_DUST_REACH = 90;
+	/** Dust hangs from this part of the torch's height to this part. */
+	static final double TORCH_DUST_LOW = 0.5;
+	static final double TORCH_DUST_HIGH = 1.8;
+	/** The fastest torch dust drifts, either way on each axis, in local units per second. */
+	static final double TORCH_DUST_DRIFT = 5;
+	/** Torch dust life range, in seconds. */
+	static final double TORCH_DUST_SHORT = 3;
+	static final double TORCH_DUST_LONG = 6;
+	/** Torch dust size (core radius in pixels, before Lens) and colour: a warm firelit gold. */
+	static final float TORCH_DUST_SIZE = 1.1f;
+	static final int TORCH_DUST_COLOUR = 0xFFD8A0;
+
 	/**
 	 * WHAT: What a scenery object gives off.
-	 * FUNCTION: TREE drops leaves, FIRE smokes and sparks, FOUNTAIN mists; NONE does nothing.
+	 * FUNCTION: TREE drops leaves, FIRE smokes and sparks (and lights dust underground), FOUNTAIN mists, FUNGUS gives
+	 * off spores underground; NONE does nothing.
 	 * WHY: Names one job per object, so spawn() just reads the list for each.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -176,7 +215,7 @@ class Scenery
 	 */
 	enum Source
 	{
-		TREE, FIRE, FOUNTAIN, NONE
+		TREE, FIRE, FOUNTAIN, FUNGUS, NONE
 	}
 
 	/**
@@ -226,6 +265,7 @@ class Scenery
 	private final List<Spot> trees = new ArrayList<>();
 	private final List<Spot> fires = new ArrayList<>();
 	private final List<Spot> fountains = new ArrayList<>();
+	private final List<Spot> fungi = new ArrayList<>();
 	/** The Particle range as a scale, 1 being normal. */
 	private double range = 1;
 	// Spawn timers: part-particles carried from frame to frame, so slow rates still add up.
@@ -234,6 +274,8 @@ class Scenery
 	private double sparkDue;
 	private double mistDue;
 	private double dropletDue;
+	private double sporeDue;
+	private double torchDustDue;
 
 	/**
 	 * WHAT: Makes the scenery reader with no survey yet.
@@ -264,6 +306,10 @@ class Scenery
 		boolean leaves;
 		boolean smoke;
 		boolean mist;
+		/** Spores from fungus; the overlay sets it only underground with Cave life on. */
+		boolean spores;
+		/** Dust in torch light; the overlay sets it only underground with Cave life on. */
+		boolean torchDust;
 	}
 
 	/**
@@ -272,7 +318,8 @@ class Scenery
 	 * 1. names with "dead", "dying", "stump", "patch", "fallen", "burnt", "unlit", "altar" or "wood" are NONE;
 	 * 2. "fountain" or "waterfall" is a FOUNTAIN;
 	 * 3. "fire", "torch" or "brazier" is a FIRE;
-	 * 4. "tree", anything ending in " tree", or a bare oak, willow, maple, yew, teak or mahogany is a TREE.
+	 * 4. "fungus", "fungi", "mushroom" or "toadstool" is FUNGUS;
+	 * 5. "tree", anything ending in " tree", or a bare oak, willow, maple, yew, teak or mahogany is a TREE.
 	 * WHY: Names are how the game tells a tree from a rock, and they cover every area at once.
 	 * PRE: None; null is NONE.
 	 * POST: Nothing changes.
@@ -300,6 +347,13 @@ class Scenery
 		if (lower.contains("fire") || lower.contains("torch") || lower.contains("brazier"))
 		{
 			return Source.FIRE;
+		}
+		for (String word : FUNGUS_WORDS)
+		{
+			if (lower.contains(word))
+			{
+				return Source.FUNGUS;
+			}
 		}
 		if (lower.equals("tree") || lower.endsWith(" tree") || BARE_TREES.contains(lower))
 		{
@@ -372,6 +426,8 @@ class Scenery
 		sparkDue = 0;
 		mistDue = 0;
 		dropletDue = 0;
+		sporeDue = 0;
+		torchDustDue = 0;
 	}
 
 	/**
@@ -388,6 +444,7 @@ class Scenery
 		trees.clear();
 		fires.clear();
 		fountains.clear();
+		fungi.clear();
 		for (Spot spot : Checks.notNull(spots, "spots"))
 		{
 			List<Spot> list = listFor(spot.source);
@@ -415,7 +472,7 @@ class Scenery
 	/**
 	 * WHAT: How far the survey reaches now, in tiles each way.
 	 * FUNCTION: SCENERY_RADIUS times the range, rounded.
-	 * WHY: A wider range finds trees, fires and fountains further away.
+	 * WHY: A wider range finds trees, fires, fountains and fungus further away.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: the radius, at least 1
@@ -619,7 +676,7 @@ class Scenery
 	 * WHY: Keeps topOf() free of nested ternaries.
 	 * PRE: source isn't null.
 	 * POST: Nothing changes.
-	 * RETURN: TREE_TOP, FIRE_TOP or FOUNTAIN_TOP, and MIN_TOP for NONE
+	 * RETURN: TREE_TOP, FIRE_TOP, FOUNTAIN_TOP or FUNGUS_TOP, and MIN_TOP for NONE
 	 * THROWS: Nothing.
 	 */
 	private static int defaultTop(Source source)
@@ -632,6 +689,8 @@ class Scenery
 				return FIRE_TOP;
 			case FOUNTAIN:
 				return FOUNTAIN_TOP;
+			case FUNGUS:
+				return FUNGUS_TOP;
 			default:
 				return MIN_TOP;
 		}
@@ -656,6 +715,8 @@ class Scenery
 				return fires;
 			case FOUNTAIN:
 				return fountains;
+			case FUNGUS:
+				return fungi;
 			default:
 				return null;
 		}
@@ -679,10 +740,12 @@ class Scenery
 	/**
 	 * WHAT: Adds this frame's scenery particles.
 	 * FUNCTION: For each source that's on and has spots, adds its per-spot rate (capped) * amount * step to its timer
-	 * and makes a particle for each whole one, up to Ambience.MAX_PER_FRAME, from a random spot:
+	 * and makes a particle for each whole one, up to perFrame(), from a random spot:
 	 * - leaves: start in the canopy and fall slowly, swaying and tumbling;
 	 * - smoke: soft grey puffs rise from the flame and spread, with sparks shooting up between them;
-	 * - mist: pale puffs hang around the fountain while droplets spatter down.
+	 * - mist: pale puffs hang around the fountain while droplets spatter down;
+	 * - spores: glowing green specks rise from fungus (only when the spores switch is on);
+	 * - torch dust: warm specks hang around torches and fires (only when the torch dust switch is on).
 	 * Nothing spawns once the ambient share of the particle limit is full, so footsteps always have room.
 	 * WHY: Called every frame, so the scenery moves smoothly at any frame rate.
 	 * PRE: Client thread. dt is the frame time in seconds; amount is the Particle density.
@@ -700,6 +763,8 @@ class Scenery
 		sparkDue = due(sparkDue, on.smoke, fires, SPARKS_PER_FIRE, SPARK_MAX_RATE, amount * step);
 		mistDue = due(mistDue, on.mist, fountains, MIST_PER_FOUNTAIN, MIST_MAX_RATE, amount * step);
 		dropletDue = due(dropletDue, on.mist, fountains, DROPLETS_PER_FOUNTAIN, DROPLET_MAX_RATE, amount * step);
+		sporeDue = due(sporeDue, on.spores, fungi, SPORES_PER_FUNGUS, SPORE_MAX_RATE, amount * step);
+		torchDustDue = due(torchDustDue, on.torchDust, fires, DUST_PER_TORCH, TORCH_DUST_MAX_RATE, amount * step);
 		if (!Ambience.hasAmbientRoom(particles))
 		{
 			return;
@@ -738,6 +803,23 @@ class Scenery
 			Spot fountain = pick(particles, fountains);
 			particles.burst(Particles.Kind.DROPLET, fountain.x + near(particles, SPRAY_REACH),
 				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 1, 1, Effects.SPLASH_COLOUR);
+		}
+		for (int i = 0; sporeDue >= 1 && i < most; i++, sporeDue--)
+		{
+			Spot fungus = pick(particles, fungi);
+			particles.drift(Particles.Kind.SPORE, fungus.x + near(particles, SPORE_REACH),
+				fungus.y + near(particles, SPORE_REACH), particles.between(0, fungus.top), near(particles, SPORE_DRIFT),
+				near(particles, SPORE_DRIFT), particles.between(SPORE_RISE_LOW, SPORE_RISE_HIGH),
+				particles.between(SPORE_SHORT, SPORE_LONG), SPORE_SIZE, SPORE_COLOUR);
+		}
+		for (int i = 0; torchDustDue >= 1 && i < most; i++, torchDustDue--)
+		{
+			Spot torch = pick(particles, fires);
+			particles.drift(Particles.Kind.SPORE, torch.x + near(particles, TORCH_DUST_REACH),
+				torch.y + near(particles, TORCH_DUST_REACH),
+				particles.between(torch.top * TORCH_DUST_LOW, torch.top * TORCH_DUST_HIGH),
+				near(particles, TORCH_DUST_DRIFT), near(particles, TORCH_DUST_DRIFT), near(particles, TORCH_DUST_DRIFT),
+				particles.between(TORCH_DUST_SHORT, TORCH_DUST_LONG), TORCH_DUST_SIZE, TORCH_DUST_COLOUR);
 		}
 	}
 
@@ -785,7 +867,7 @@ class Scenery
 	/**
 	 * WHAT: A random spot from a list.
 	 * FUNCTION: Picks an index with the particles' dice.
-	 * WHY: Spreads the particles over every tree, fire or fountain.
+	 * WHY: Spreads the particles over every tree, fire, fountain or fungus.
 	 * PRE: spots isn't empty.
 	 * POST: The dice move on.
 	 * RETURN: the spot

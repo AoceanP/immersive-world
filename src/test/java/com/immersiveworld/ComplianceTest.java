@@ -248,7 +248,7 @@ public class ComplianceTest
 	/**
 	 * WHAT: Turning the plugin off removes its overlays and clears every effect and cache.
 	 * FUNCTION: Reads the body of shutDown() and checks each clean-up call is there, and that resetAll() clears the
-	 * ground cache, the overlay, the walkers, the ambience and the scenery.
+	 * ground cache, the overlay, the walkers, the ambience, the scenery and the caves.
 	 * WHY: Turning a plugin off must leave nothing behind.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -275,7 +275,7 @@ public class ComplianceTest
 		String[] calls =
 		{
 			"ground.reset()", "worldOverlay.clear()", "footsteps.reset(", "ambience.clear()",
-			"scenery.clear()"
+			"scenery.clear()", "caves.clear()"
 		};
 		for (String call : calls)
 		{

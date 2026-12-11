@@ -1,6 +1,6 @@
 # Immersive World
 
-In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows and fireflies blink over swamps. Effects stay hidden behind walls and buildings. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats flit through caves. Effects stay hidden behind walls and buildings. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
@@ -38,19 +38,20 @@ The plugin looks at the ground around you every game tick and picks the weather 
 
 ## Living world
 
-The plugin also looks at the objects near you every game tick: trees, fires and fountains.
+The plugin also looks at the objects near you every game tick: trees, fires, fountains and fungus.
 
 - **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Dead trees and stumps stay bare.
 - **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet.
 - **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
 - **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.
 - **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
+- **Cave life:** underground, water drips from the ceiling and leaves a little splash ring where it lands, bats flit across now and then, cool mist hugs the floor, fungus gives off glowing green spores, and dust hangs in the light around torches.
 
 When the screen is already busy, the living world waits, so your own footsteps always have room.
 
 ## How it looks
 
-Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies and glints grow as you zoom in and look smaller further away, like the world around them.
+Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies, glints, bats, drips and spores grow as you zoom in and look smaller further away, like the world around them.
 
 **Particle range** sets how far from you the weather, wildlife and scenery reach. A wider range adds more particles over the bigger area (up to the Particle quality's limit, so 200% snow is a little thinner on High and more so on Low), and the weather fades out softly towards the edge instead of stopping at a hard line.
 
@@ -70,7 +71,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
 - **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
-- **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life (all on)
+- **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life (all on)
 - **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles)
 

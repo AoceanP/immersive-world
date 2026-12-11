@@ -34,13 +34,14 @@ import java.util.Random;
 /**
  * WHAT: All the little specks the ground throws up, plus the drifting ambience, the living world and still glints.
  * FUNCTION: Footsteps throw up dust, snow powder, grass flecks, grains, grit and splash droplets; ambience adds
- * snowflakes, sand wisps, pollen, embers, glints, mist, dust and breath; the scenery adds leaves, smoke and sparks;
- * butterflies and fireflies wander. A particle's life has three steps:
+ * snowflakes, sand wisps, pollen, embers, glints, mist, dust and breath; the scenery adds leaves, smoke, sparks,
+ * spores and torch dust; caves add drips and bats; butterflies, fireflies and bats wander. A particle's life
+ * has three steps:
  * 1. burst() throws a handful out from a footstep, drift() sets one floating on its own path, wander() sets one
  *    snaking about, or single() places a still one;
  * 2. update() moves it a bit every frame and lets gravity pull it down;
- * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones other than leaves, once
- *    it sinks into the ground; a leaf lies there, still, until its time is up).
+ * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones other than leaves and
+ *    drips, once it sinks into the ground; a leaf or drip lies there, still, until its time is up).
  * Every burst kind has a named Spray tuning in SPRAY_TABLE, so burst() holds no numbers of its own.
  * WHY: Particles are the cheap, lively part of every effect. They move by real seconds, so they look the same at
  * any frame rate.
@@ -61,7 +62,7 @@ final class Particles
 	static final double MAX_STEP = 0.1;
 	/** How much sideways speed a falling particle keeps when it hits the ground. */
 	static final double SKID_KEEP = 0.5;
-	/** How much sideways speed a leaf keeps when it lands: none, so it lies where it fell. */
+	/** How much sideways speed a leaf or a drip keeps when it lands: none, so it lies where it fell. */
 	static final double LEAF_SKID_KEEP = 0;
 	/** The widest random spin a particle gets, in radians per second (from -MAX_SPIN to +MAX_SPIN). */
 	static final double MAX_SPIN = 7;
@@ -76,7 +77,8 @@ final class Particles
 	 * WHAT: Every kind of particle.
 	 * FUNCTION: The kind decides how it flies (its Spray, for bursts) and how it looks in the overlay. DUST to
 	 * DROPLET are footstep bursts (DUST and POWDER also drift in arrival rings); FLAKE, WISP, MOTE, EMBER, LEAF,
-	 * SMOKE, MIST and BREATH drift; BUTTERFLY and FIREFLY wander on snaking paths; GLINT stays still.
+	 * SMOKE, MIST, BREATH, DRIP and SPORE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; GLINT stays
+	 * still. LEAF and DRIP rest on the ground when they land, for the rest of their life.
 	 * WHY: Effects can just say "a burst of DUST" instead of spelling out every number.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -86,7 +88,7 @@ final class Particles
 	enum Kind
 	{
 		DUST, POWDER, FLECK, GRAIN, GRIT, DROPLET, FLAKE, WISP, MOTE, EMBER, GLINT, LEAF, SMOKE, BUTTERFLY, FIREFLY,
-		MIST, BREATH
+		MIST, BREATH, DRIP, BAT, SPORE
 	}
 
 	/**
@@ -341,10 +343,10 @@ final class Particles
 	 * 1. the step is capped at MAX_STEP, so a frozen or minimised client doesn't fling everything away;
 	 * 2. each particle ages, and is removed if its life is over;
 	 * 3. gravity slows its rise (or speeds its fall);
-	 * 4. a wanderer (butterfly or firefly) turns by its spin, swinging from one way to the other over time, and
-	 *    then every particle moves by its speed;
-	 * 5. if something falling hits the ground, it stops there and skids a little; a leaf stops dead and lies
-	 *    there; any other floating one sinking into the ground (a snowflake landing) is removed.
+	 * 4. a wanderer (butterfly, firefly or bat) turns by its spin, swinging from one way to the other over time,
+	 *    and then every particle moves by its speed;
+	 * 5. if something falling hits the ground, it stops there and skids a little; a leaf or drip stops dead and
+	 *    lies there; any other floating one sinking into the ground (a snowflake landing) is removed.
 	 * WHY: Called once a frame, using real time, so motion is smooth at any frame rate.
 	 * PRE: Client thread. dt is 0 or more; anything else is treated as 0.
 	 * POST: Particles have moved and aged; dead ones are gone.
@@ -379,16 +381,16 @@ final class Particles
 			p.z += p.vz * step;
 			if (p.z < 0)
 			{
-				if (p.gravity <= 0 && p.kind != Kind.LEAF)
+				if (p.gravity <= 0 && !rests(p.kind))
 				{
-					// A floating particle sinking into the ground has landed; a leaf stays to lie there.
+					// A floating particle sinking into the ground has landed; a leaf or drip stays to lie there.
 					it.remove();
 					continue;
 				}
 				// Things that fall stop on the ground and slide a little.
 				p.z = 0;
 				p.vz = 0;
-				double keep = p.kind == Kind.LEAF ? LEAF_SKID_KEEP : SKID_KEEP;
+				double keep = rests(p.kind) ? LEAF_SKID_KEEP : SKID_KEEP;
 				p.vx *= keep;
 				p.vy *= keep;
 			}
@@ -495,7 +497,7 @@ final class Particles
 
 	/**
 	 * WHAT: Whether a kind wanders on a snaking path.
-	 * FUNCTION: True for BUTTERFLY and FIREFLY.
+	 * FUNCTION: True for BUTTERFLY, FIREFLY and BAT.
 	 * WHY: update() turns these each frame; every other kind flies straight.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -504,7 +506,21 @@ final class Particles
 	 */
 	static boolean wanders(Kind kind)
 	{
-		return kind == Kind.BUTTERFLY || kind == Kind.FIREFLY;
+		return kind == Kind.BUTTERFLY || kind == Kind.FIREFLY || kind == Kind.BAT;
+	}
+
+	/**
+	 * WHAT: Whether a kind stays on the ground when it lands.
+	 * FUNCTION: True for LEAF and DRIP.
+	 * WHY: A leaf lies where it fell and a drip leaves a splash ring; other drifters are done once they land.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when the kind rests on the ground
+	 * THROWS: Nothing.
+	 */
+	static boolean rests(Kind kind)
+	{
+		return kind == Kind.LEAF || kind == Kind.DRIP;
 	}
 
 	/**

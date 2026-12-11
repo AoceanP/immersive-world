@@ -36,7 +36,7 @@ import net.runelite.client.config.Units;
  * FUNCTION: The sections (each a @ConfigSection) group them:
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
  * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath and indoor dust;
- * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies and swamp life;
+ * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp life and cave life;
  * 4. Look: particle density, range and quality, and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
  * WHY: Every effect can be turned off on its own, so players keep only what they like.
@@ -189,8 +189,8 @@ public interface ImmersiveWorldConfig extends Config
 	String AMBIENCE_SECTION = "ambience";
 
 	/** Living scenery effects. */
-	@ConfigSection(name = "Living world", description = "Trees, fires, fountains and wildlife that move on their own",
-		position = 2)
+	@ConfigSection(name = "Living world",
+		description = "Trees, fires, fountains, caves and wildlife that move on their own", position = 2)
 	String LIVING_SECTION = "living";
 
 	/** How it looks. */
@@ -489,6 +489,24 @@ public interface ImmersiveWorldConfig extends Config
 	@ConfigItem(keyName = "swampLife", name = "Swamp life", description = "Fireflies blink and mist hangs over swamps",
 		section = LIVING_SECTION, position = 5)
 	default boolean swampLife()
+	{
+		return true;
+	}
+
+	/**
+	 * WHAT: Whether caves and dungeons come alive.
+	 * FUNCTION: On by default. Underground, water drips from the ceiling and splashes, bats flit past, mist hugs the
+	 * floor, fungus gives off glowing spores and dust hangs in torch light.
+	 * WHY: Caves had nothing of their own, so going underground felt still.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show it
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "caveLife", name = "Cave life",
+		description = "Underground: dripping water, bats, floor mist, glowing spores and dust in torch light",
+		section = LIVING_SECTION, position = 6)
+	default boolean caveLife()
 	{
 		return true;
 	}

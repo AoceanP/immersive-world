@@ -35,6 +35,7 @@ import net.runelite.api.Player;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.CommandExecuted;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
@@ -49,7 +50,8 @@ import org.slf4j.LoggerFactory;
 /**
  * WHAT: Immersive World: the ground reacts as you move, the weather follows the ground, and the world comes alive.
  * FUNCTION: Grass flecks, dust and snow powder kick up from your steps, snow and sand keep your footprints, water
- * ripples and teleports land with a ring of dust; trees drop leaves, fires smoke, and butterflies and fireflies wander.
+ * ripples and teleports land with a ring of dust; trees drop leaves, fires smoke, butterflies and fireflies wander, and
+ * caves drip and flutter.
  * 1. startUp() adds the world overlay (which plays footsteps, ambience and scenery each frame) and the debug overlays.
  * 2. onGameTick surveys the ground and the scenery around you for the ambience and living world.
  * 3. onGameStateChanged clears everything when a new area loads, so effects never float in the wrong place.
@@ -97,6 +99,8 @@ public class ImmersiveWorldPlugin extends Plugin
 	private Ambience ambience;
 	@Inject
 	private Scenery scenery;
+	@Inject
+	private Caves caves;
 
 	/** Each floor mix already logged, so walking back and forth doesn't repeat it. */
 	private final Set<String> seen = new HashSet<>();
@@ -154,7 +158,7 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: Clears every effect, cache and survey.
-	 * FUNCTION: Resets the ground cache, the overlay, the walkers, the ambience and the scenery, and
+	 * FUNCTION: Resets the ground cache, the overlay, the walkers, the ambience, the scenery and the caves, and
 	 * forgets logged floors.
 	 * WHY: Shared by start, stop and area changes.
 	 * PRE: Client thread, or before the plugin draws.
@@ -169,6 +173,7 @@ public class ImmersiveWorldPlugin extends Plugin
 		footsteps.reset(arriving);
 		ambience.clear();
 		scenery.clear();
+		caves.clear();
 		seen.clear();
 	}
 
@@ -224,11 +229,11 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * WHAT: Surveys the ground and scenery around you, and logs new floors when debugging.
 	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing) and passes the Particle range, kept within its
 	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
-	 * ground around it and Scenery.refresh() finds the trees, fires and fountains. With the debug grid on, the tile
-	 * under you is logged once per new floor mix.
+	 * ground around it and Scenery.refresh() finds the trees, fires, fountains and fungus. Caves learns whether your
+	 * world spot is underground. With the debug grid on, the tile under you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
-	 * POST: The ambience and scenery surveys are fresh.
+	 * POST: The ambience and scenery surveys are fresh, and Caves knows whether you're underground.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; see safely().
 	 */
@@ -244,6 +249,7 @@ public class ImmersiveWorldPlugin extends Plugin
 			{
 				ambience.clear();
 				scenery.clear();
+				caves.clear();
 				return;
 			}
 			int percent = Math.max(ImmersiveWorldConfig.MIN_RANGE,
@@ -251,6 +257,8 @@ public class ImmersiveWorldPlugin extends Plugin
 			double range = percent / WorldOverlay.FULL_PERCENT;
 			ambience.setRange(range);
 			scenery.setRange(range);
+			WorldPoint world = WorldPoint.fromLocalInstance(client, here);
+			caves.setUnderground(world != null && Caves.isUnderground(world.getY()));
 			ambience.refresh(ground, view, here.getSceneX(), here.getSceneY());
 			scenery.refresh(view, here.getSceneX(), here.getSceneY());
 			if (config.surfaceGrid())

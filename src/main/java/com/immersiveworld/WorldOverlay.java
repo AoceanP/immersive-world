@@ -54,8 +54,8 @@ import org.slf4j.LoggerFactory;
  * WHAT: Draws everything Immersive World shows: marks on the ground, then the particles above them.
  * FUNCTION: Each frame, render():
  * 1. works out how much real time passed;
- * 2. lets Footsteps play this frame's steps, Ambience add this frame's weather and breath, and Scenery add its
- *    leaves, smoke and mist;
+ * 2. lets Footsteps play this frame's steps, Ambience add this frame's weather and breath, Caves add drips, bats
+ *    and mist underground, and Scenery add its leaves, smoke, mist, spores and torch dust;
  * 3. moves the particles and ages the marks;
  * 4. gathers the walls and objects nearby (Occlusion), then lays each mark flat on the ground in perspective and
  *    draws each particle in its kind's style, skipping anything hidden behind a wall or object.
@@ -246,8 +246,34 @@ class WorldOverlay extends Overlay
 	/** At HIGH quality, a firefly's glow on the ground below it, as times its size, and how bright it is. */
 	private static final double FIREFLY_POOL = 7;
 	private static final double FIREFLY_POOL_ALPHA = 0.45;
-	/** RuneLite's angle unit: 2048 make a full turn, so one is this many radians. */
+	/** Your orientation's unit: 2048 make a full turn, so one is this many radians. */
 	private static final double ORIENTATION_UNIT = Math.PI / 1024;
+
+	// Cave life.
+	/** A falling drip's streak length, in pixels (its width is the drip's size), and a ripple ring's line width. */
+	private static final double DRIP_STREAK_PIXELS = 6;
+	private static final float DRIP_LINE = 1.2f;
+	/** A splash ring: its radius at landing and how much it grows, in pixels, and its strength at landing. */
+	private static final double SPLASH_RING_START = 1.5;
+	private static final double SPLASH_RING_GROW = 7;
+	private static final double SPLASH_RING_ALPHA = 0.7;
+	/** How fast a bat flaps, in radians per second. */
+	private static final double BAT_FLAP_SPEED = 22;
+	/** How far a bat's wingtips rise and fall, as times its size. */
+	private static final double BAT_WING_LIFT = 0.6;
+	/** Where a bat's wing scallops in at the back, as parts of its half span and its size. */
+	private static final double BAT_SCALLOP_SPAN = 0.5;
+	private static final double BAT_SCALLOP_DEPTH = 0.35;
+	/** A bat's pale rim, so it shows against dark rock: its colour, strength and line width. */
+	private static final int BAT_RIM_COLOUR = 0xA89AA0;
+	private static final double BAT_RIM_ALPHA = 0.45;
+	private static final float BAT_RIM_LINE = 0.8f;
+	/** A bat's body: half its width and half its length, as times its size. */
+	private static final double BAT_BODY_WIDTH = 0.28;
+	private static final double BAT_BODY_LENGTH = 0.45;
+	/** A spore's glow radius as times its size, and the glow's strength. */
+	private static final double SPORE_GLOW = 3.5;
+	private static final double SPORE_GLOW_ALPHA = 0.55;
 
 	/** The camera's angle unit in radians: unlike your orientation, 16384 of them make a full turn. */
 	private static final double CAMERA_UNIT = Perspective.UNIT14;
@@ -272,6 +298,7 @@ class WorldOverlay extends Overlay
 	private final Footsteps footsteps;
 	private final Ambience ambience;
 	private final Scenery scenery;
+	private final Caves caves;
 	private final Particles particles = new Particles(PARTICLE_SEED);
 	private final Marks marks = new Marks();
 	private final Ambience.Switches ambienceSwitches = new Ambience.Switches();
@@ -307,13 +334,14 @@ class WorldOverlay extends Overlay
 	 */
 	@Inject
 	WorldOverlay(Client client, ImmersiveWorldConfig config, Footsteps footsteps, Ambience ambience,
-		Scenery scenery)
+		Scenery scenery, Caves caves)
 	{
 		this.client = client;
 		this.config = config;
 		this.footsteps = footsteps;
 		this.ambience = ambience;
 		this.scenery = scenery;
+		this.caves = caves;
 		this.occlusion = new Occlusion(client);
 		setPosition(OverlayPosition.DYNAMIC);
 		setLayer(OverlayLayer.ABOVE_SCENE);
@@ -339,7 +367,7 @@ class WorldOverlay extends Overlay
 	 * WHAT: Draws one frame.
 	 * FUNCTION:
 	 * 1. Works out dt from the last frame.
-	 * 2. Plays footsteps, then spawns ambience, breath and scenery around you (around your boat when sailing).
+	 * 2. Plays footsteps, then spawns ambience, breath, caves and scenery around you (around your boat when sailing).
 	 * 3. Moves particles and ages marks.
 	 * 4. Gathers the walls and objects nearby (Occlusion), then draws marks, then particles, each through
 	 *    guardedDraw(); anything behind a wall or object is skipped.
@@ -389,12 +417,15 @@ class WorldOverlay extends Overlay
 			ambience.spawn(particles, ambienceSwitches, here.getX(), here.getY(), dt, amount);
 			ambience.breath(particles, ambienceSwitches, here.getX(), here.getY(), heightOf(player), facingOf(player),
 				dt, amount);
+			caves.spawn(particles, config.caveLife(), ambience, here.getX(), here.getY(), dt, amount);
 		});
 		guardedDraw(g, () ->
 		{
 			scenerySwitches.leaves = config.fallingLeaves();
 			scenerySwitches.smoke = config.fireSmoke();
 			scenerySwitches.mist = config.fountainMist();
+			scenerySwitches.spores = config.caveLife() && caves.isUnderground();
+			scenerySwitches.torchDust = scenerySwitches.spores;
 			scenery.spawn(particles, scenerySwitches, dt, amount);
 		});
 		guardedDraw(g, () -> particles.update(dt));
@@ -661,7 +692,10 @@ class WorldOverlay extends Overlay
 	 * - SMOKE, MIST and BREATH: soft puffs that grow as they fade (smoke curls side to side and thins to pale grey);
 	 * - LEAF: a leaf shaped for its tree that sways, spins and flips as it falls, then lies on the ground;
 	 * - BUTTERFLY: fore and hind wings that flap, and a body, bobbing as it flies;
-	 * - FIREFLY: a blinking glow, lighting the ground below it at HIGH.
+	 * - FIREFLY: a blinking glow, lighting the ground below it at HIGH;
+	 * - DRIP: a short falling streak, then a splash ring spreading on the ground;
+	 * - BAT: a dark body with pointed wings that flap fast;
+	 * - SPORE: a small glowing speck (fungus spores, and dust in torch light);
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -722,6 +756,17 @@ class WorldOverlay extends Overlay
 				break;
 			case BUTTERFLY:
 				drawButterfly(g, p, x, y, rgb, alpha);
+				break;
+			case DRIP:
+				drawDrip(g, p, x, y, rgb, edge);
+				break;
+			case BAT:
+				drawBat(g, p, x, y, rgb, alpha);
+				break;
+			case SPORE:
+				light(g, x, y, p.size * SPORE_GLOW, rgb, alpha * SPORE_GLOW_ALPHA);
+				g.setColor(colour(rgb, alpha));
+				g.fill(circle(x, y, p.size));
 				break;
 			case FIREFLY:
 			{
@@ -998,6 +1043,88 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Draws a drip: a streak while it falls, then a splash ring on the ground.
+	 * FUNCTION: Until it lands (DRIP_RING_SECONDS before the end of its life) it's a short vertical streak ending
+	 * at its spot, as wide as the drip's size. After that it's a ripple() ring.
+	 * WHY: A ring where each drop lands is what makes it read as water in a cave rather than falling sparks.
+	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is its edge fade only, as
+	 * a drip shouldn't fade while it falls.
+	 * POST: The drip is drawn; g's stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawDrip(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double alpha)
+	{
+		double landed = p.life - Caves.DRIP_RING_SECONDS;
+		if (p.age < landed)
+		{
+			g.setStroke(new BasicStroke(p.size, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.setColor(colour(rgb, alpha));
+			g.draw(new Line2D.Double(x, y - DRIP_STREAK_PIXELS, x, y));
+			return;
+		}
+		ripple(g, x, y, (p.age - landed) / Caves.DRIP_RING_SECONDS, rgb, alpha);
+	}
+
+	/**
+	 * WHAT: Draws one ripple ring lying flat on the ground.
+	 * FUNCTION: A ring squashed SHADOW_FLAT as tall that grows from SPLASH_RING_START by SPLASH_RING_GROW pixels as it
+	 * fades from SPLASH_RING_ALPHA to nothing over its time.
+	 * WHY: Keeps drawDrip() short.
+	 * PRE: Client thread, while rendering; (x, y) is its middle in g's current space; time is 0 to 1 through the
+	 * ring's life (clamped).
+	 * POST: The ring is drawn; g's stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void ripple(Graphics2D g, double x, double y, double time, int rgb, double alpha)
+	{
+		double ring = Motion.clamp(time);
+		double radius = SPLASH_RING_START + SPLASH_RING_GROW * Motion.easeOut(ring);
+		double tall = radius * SHADOW_FLAT;
+		g.setStroke(new BasicStroke(DRIP_LINE));
+		g.setColor(colour(rgb, alpha * SPLASH_RING_ALPHA * (1 - ring)));
+		g.draw(new Ellipse2D.Double(x - radius, y - tall, radius * 2, tall * 2));
+	}
+
+	/**
+	 * WHAT: Draws a bat: pointed wings that flap fast either side of a dark body.
+	 * FUNCTION: Each wing runs from the body out to a tip its size away in pixels, back in to a scallop and down to
+	 * the body; the tips rise and fall by BAT_WING_LIFT times its size as it flaps at BAT_FLAP_SPEED.
+	 * A thin pale rim (BAT_RIM_COLOUR) outlines the wings.
+	 * WHY: Its fast flap and pointed wings make it a bat at a glance, unlike a butterfly's slow round wings; the rim
+	 * keeps it from vanishing against dark rock.
+	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is 0 to 1.
+	 * POST: The bat is drawn; g's stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawBat(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double alpha)
+	{
+		double span = p.size;
+		double lift = p.size * BAT_WING_LIFT * Math.sin(p.age * BAT_FLAP_SPEED + p.phase);
+		double scallop = p.size * BAT_SCALLOP_DEPTH;
+		Path2D.Double wings = new Path2D.Double();
+		for (int side = -1; side <= 1; side += 2)
+		{
+			wings.moveTo(x, y);
+			wings.lineTo(x + side * span, y - lift);
+			wings.lineTo(x + side * span * BAT_SCALLOP_SPAN, y + scallop - lift * BAT_SCALLOP_SPAN);
+			wings.lineTo(x, y + scallop);
+			wings.closePath();
+		}
+		g.setColor(colour(rgb, alpha));
+		g.fill(wings);
+		g.setStroke(new BasicStroke(BAT_RIM_LINE));
+		g.setColor(colour(BAT_RIM_COLOUR, alpha * BAT_RIM_ALPHA));
+		g.draw(wings);
+		g.setColor(colour(rgb, alpha));
+		double halfWidth = p.size * BAT_BODY_WIDTH;
+		double halfLength = p.size * BAT_BODY_LENGTH;
+		g.fill(new Ellipse2D.Double(x - halfWidth, y - halfLength, halfWidth * 2, halfLength * 2));
+	}
+
+	/**
 	 * WHAT: Draws a soft shadow on the ground under a falling leaf or a butterfly.
 	 * FUNCTION: onGround() draws a dark patch SHADOW_WIDTH times its size across. Other kinds, and leaves lying on
 	 * the ground, get none.
@@ -1123,9 +1250,9 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: How much a particle fades near the edge of the Particle range.
-	 * FUNCTION: For weather spread around you (flakes, wisps, motes and butterflies), takes its distance from you
-	 * along x or y, whichever is further, as a part of Ambience.spawnArea(), and passes it to edgeFade(double).
-	 * Other kinds don't fade.
+	 * FUNCTION: For things spread around you (flakes, wisps, motes, butterflies, drips and bats), takes its distance
+	 * from you along x or y, whichever is further, as a part of Ambience.spawnArea(), and passes it to
+	 * edgeFade(double). Other kinds don't fade.
 	 * WHY: Weather fills a square around you; fading it out towards the edge hides the square's rim.
 	 * PRE: Client thread, while rendering, after render() noted where you stand.
 	 * POST: Nothing changes.
@@ -1140,6 +1267,8 @@ class WorldOverlay extends Overlay
 			case WISP:
 			case MOTE:
 			case BUTTERFLY:
+			case DRIP:
+			case BAT:
 			{
 				double away = Math.max(Math.abs(p.x - hereX), Math.abs(p.y - hereY));
 				return edgeFade(away / ambience.spawnArea());
