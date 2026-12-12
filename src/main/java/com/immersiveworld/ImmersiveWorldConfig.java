@@ -495,8 +495,8 @@ public interface ImmersiveWorldConfig extends Config
 
 	/**
 	 * WHAT: Whether caves and dungeons come alive.
-	 * FUNCTION: On by default. Underground, water drips from the ceiling and splashes, bats flit past, fish leap in
-	 * cave pools, mist hugs the floor, fungus gives off glowing spores and dust hangs in torch light.
+	 * FUNCTION: On by default. Underground, water drips from the ceiling and splashes, bats flit past, fish swim, rise
+	 * and leap in cave pools, mist hugs the floor, fungus gives off glowing spores and dust hangs in torch light.
 	 * WHY: Caves had nothing of their own, so going underground felt still.
 	 * PRE: None.
 	 * POST: Nothing changes.

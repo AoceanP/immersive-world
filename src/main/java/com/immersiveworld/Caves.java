@@ -39,7 +39,8 @@ import javax.inject.Singleton;
  * 2. spawn() runs every frame; while you're underground and Cave life is on it adds particles. Drips fall from ceiling
  *    height anywhere in the ambience's spawn area and stay a moment on the ground for the overlay's splash ring; bats
  *    start near the edge of that area and flit across it; mist puffs hug the floor and drift slowly in still air.
- *    In pools, fish leap (Particles.leap()).
+ *    In pools, fish of different species circle under the surface (Particles.swim()), rise to take flies (a double
+ *    ring) and leap (Particles.leap()).
  * Fungus spores and dust in torch light come from objects, so Scenery makes those.
  * WHY: Caves had nothing of their own; the ground there is plain, so the world felt still the moment you went down.
  * PRE: Client thread. Positions are local units.
@@ -93,9 +94,29 @@ class Caves
 	static final double FISH_MAX_RATE = 0.25;
 	/** How long a fish's splash ring lasts after it lands, in seconds. */
 	static final double FISH_SPLASH_SECONDS = 0.6;
-	/** Fish size (half its length in pixels, before Lens) and colour: a trout's pale belly; the overlay paints it. */
+	/** Fish size (half its length in pixels, before Lens and before its species' own size). */
 	static final float FISH_SIZE = 4.5f;
-	static final int FISH_COLOUR = 0xE4DCC0;
+	/** Swimmers set off per second for each pool tile, and the most per second in all at the normal range. */
+	static final double SWIMMERS_PER_TILE = 0.03;
+	static final double SWIMMER_MAX_RATE = 0.3;
+	/** How long a swimmer circles before it sinks out of sight, in seconds. */
+	static final double SWIM_SHORT = 10;
+	static final double SWIM_LONG = 16;
+	/** Swimmers look a little bigger than a leaping fish: they're seen flat from above, close under the surface. */
+	static final double SWIMMER_SIZE = 1.2;
+	/** Rises (a fish taking a fly from the surface) per second for each pool tile, and the most per second. */
+	static final double RISES_PER_TILE = 0.05;
+	static final double RISE_MAX_RATE = 0.4;
+	/**
+	 * How far from a pool tile's middle a rise may be, either way on each axis, in local units: inside the tile's
+	 * half width of 64.
+	 */
+	static final double RISE_REACH = 50;
+	/** How long a rise's rings spread, in seconds. */
+	static final double RISE_SECONDS = 1.6;
+	/** A rise's size (times a drip ring's) and colour: pale water, like a drip's ring. */
+	static final float RISE_SIZE = 1.3f;
+	static final int RISE_COLOUR = DRIP_COLOUR;
 	/** Tile coordinates are packed as x times this plus y to look tiles up; scenes are far smaller. */
 	private static final long TILE_KEY_SPAN = 4096;
 
@@ -123,6 +144,8 @@ class Caves
 	private double batDue;
 	private double mistDue;
 	private double fishDue;
+	private double swimDue;
+	private double riseDue;
 
 	/**
 	 * WHAT: Whether a world y is under the surface.
@@ -198,13 +221,16 @@ class Caves
 		batDue = 0;
 		mistDue = 0;
 		fishDue = 0;
+		swimDue = 0;
+		riseDue = 0;
 	}
 
 	/**
 	 * WHAT: Notes where the water is.
 	 * FUNCTION: Keeps for fish only the water tiles whose four neighbours are all water too: the middle of a pool.
 	 * WHY: A fish leaping out of a one-tile puddle, or landing on rock, would look wrong. A middle tile has water all
-	 * round: a leap that starts and ends inside it stays over water.
+	 * round: a leap or a rise stays inside it, and so does a swimmer's circle (at most Particles.SWIM_RADIUS plus
+	 * SWIM_WOBBLE from its middle, less than half a tile).
 	 * PRE: Client thread; tile centres are in local units, as Ambience gives them.
 	 * POST: The fish tiles are replaced.
 	 * RETURN: Nothing.
@@ -267,9 +293,12 @@ class Caves
 	 * - drips: fall straight down from ceiling height anywhere within spawnArea(), then rest DRIP_RING_SECONDS;
 	 * - bats: start BAT_EDGE of the way out in any direction and wander across, about through you;
 	 * - mist: wide cool puffs along the floor, drifting slowly;
-	 * - fish leaps: from a random pool middle within the spawn area (a pick further out is skipped, as it would be
-	 *   faded out), leaping across it so the leap starts and ends inside the tile.
-	 * The fish rate grows with how many pool tiles there are, capped (times area()). Otherwise every timer drops to 0.
+	 * - fish leaps: from a random pool middle, of a species from pickSpecies(), leaping across it so the leap starts
+	 *   and ends inside the tile;
+	 * - swimmers: a fish of a random species circling under the surface around a random pool middle;
+	 * - rises: a double ring within RISE_REACH of a random pool middle.
+	 * A pool middle past the spawn area is skipped, as it would be faded out. Fish rates grow with how many pool
+	 * tiles there are, capped (times area()). Otherwise every timer drops to 0.
 	 * Nothing is added while the ambient share of the limit is full.
 	 * WHY: Shares the ambience's range, so caves reach as far as the weather does.
 	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal).
@@ -287,6 +316,8 @@ class Caves
 			batDue = 0;
 			mistDue = 0;
 			fishDue = 0;
+			swimDue = 0;
+			riseDue = 0;
 			return;
 		}
 		if (!Ambience.hasAmbientRoom(particles))
@@ -324,34 +355,220 @@ class Caves
 				particles.between(-CAVE_MIST_DRIFT, CAVE_MIST_DRIFT), particles.between(0, CAVE_MIST_RISE),
 				particles.between(CAVE_MIST_SHORT, CAVE_MIST_LONG), CAVE_MIST_SIZE, CAVE_MIST_COLOUR);
 		}
-		double fishRate = Math.min(FISH_MAX_RATE * ambience.area(), pool.size() * FISH_PER_TILE);
-		fishDue = pool.isEmpty() ? 0 : fishDue + fishRate * amount * step;
+		double pace = amount * step;
+		fishDue = pool.isEmpty() ? 0 : fishDue + poolRate(FISH_PER_TILE, FISH_MAX_RATE, ambience) * pace;
 		for (int i = 0; fishDue >= 1 && i < most; i++, fishDue--)
 		{
-			double[] tile = poolTile(particles);
-			if (Math.max(Math.abs(tile[0] - x), Math.abs(tile[1] - y)) > reach)
+			double[] tile = poolTile(particles, x, y, reach);
+			if (tile == null)
 			{
 				continue;
 			}
 			double heading = particles.between(0, Particles.FULL_CIRCLE);
 			double back = Particles.FISH_LEAP_DISTANCE / 2;
+			FishSpecies species = pickSpecies(particles);
 			particles.leaper(Particles.Kind.FISH, tile[0] - Math.cos(heading) * back,
 				tile[1] - Math.sin(heading) * back, heading, Particles.FISH_LEAP_SECONDS + FISH_SPLASH_SECONDS,
-				FISH_SIZE, FISH_COLOUR);
+				(float) (FISH_SIZE * species.size), species.belly, species.ordinal());
+		}
+		swimDue = pool.isEmpty() ? 0 : swimDue + poolRate(SWIMMERS_PER_TILE, SWIMMER_MAX_RATE, ambience) * pace;
+		for (int i = 0; swimDue >= 1 && i < most; i++, swimDue--)
+		{
+			double[] tile = poolTile(particles, x, y, reach);
+			if (tile == null)
+			{
+				continue;
+			}
+			FishSpecies species = pickSpecies(particles);
+			particles.swimmer(tile[0], tile[1], particles.between(SWIM_SHORT, SWIM_LONG),
+				(float) (FISH_SIZE * species.size * SWIMMER_SIZE), species.back, species.ordinal());
+		}
+		riseDue = pool.isEmpty() ? 0 : riseDue + poolRate(RISES_PER_TILE, RISE_MAX_RATE, ambience) * pace;
+		for (int i = 0; riseDue >= 1 && i < most; i++, riseDue--)
+		{
+			double[] tile = poolTile(particles, x, y, reach);
+			if (tile == null)
+			{
+				continue;
+			}
+			particles.single(Particles.Kind.RISE, tile[0] + particles.between(-RISE_REACH, RISE_REACH),
+				tile[1] + particles.between(-RISE_REACH, RISE_REACH), 0, RISE_SECONDS, RISE_SIZE, RISE_COLOUR);
 		}
 	}
 
 	/**
-	 * WHAT: A random pool middle from the last survey.
-	 * FUNCTION: Picks one of the pool tiles evenly.
-	 * WHY: Every leap starts from one.
-	 * PRE: Client thread; there is at least one pool tile.
-	 * POST: Uses one random number.
-	 * RETURN: the tile's middle { x, y }, in local units
+	 * WHAT: How many of one pool effect to start per second.
+	 * FUNCTION: perTile for each pool tile, but never more than maxRate times the ambience's area().
+	 * WHY: Leaps, swimmers and rises all grow with the pool the same way, so a big lake isn't flooded with them.
+	 * PRE: Client thread.
+	 * POST: Nothing changes.
+	 * RETURN: the rate, per second at the normal Particle density
 	 * THROWS: Nothing.
 	 */
-	private double[] poolTile(Particles particles)
+	private double poolRate(double perTile, double maxRate, Ambience ambience)
 	{
-		return pool.get((int) particles.between(0, pool.size()) % pool.size());
+		return Math.min(maxRate * ambience.area(), pool.size() * perTile);
+	}
+
+	/**
+	 * WHAT: A random pool middle from the last survey, if it's within reach of you.
+	 * FUNCTION: Picks one of the pool tiles evenly; returns null when it's more than reach from (x, y) on either axis.
+	 * WHY: Leaps, swimmers and rises all start from one; past the spawn area they'd be faded out, so they're skipped.
+	 * PRE: Client thread; there is at least one pool tile. (x, y) is where you are and reach the spawn area, both
+	 * in local units.
+	 * POST: Uses one random number.
+	 * RETURN: the tile's middle { x, y }, in local units, or null when it's out of reach
+	 * THROWS: Nothing.
+	 */
+	private double[] poolTile(Particles particles, double x, double y, double reach)
+	{
+		double[] tile = pool.get((int) particles.between(0, pool.size()) % pool.size());
+		return Math.max(Math.abs(tile[0] - x), Math.abs(tile[1] - y)) > reach ? null : tile;
+	}
+
+	/**
+	 * WHAT: Picks a fish species at random, the common ones more often.
+	 * FUNCTION: Rolls a number up to FishSpecies.TOTAL_WEIGHT and walks the list until it's used up.
+	 * WHY: A pool of all one fish looks fake; rare glowfish are a nice surprise.
+	 * PRE: Client thread.
+	 * POST: Uses one random number.
+	 * RETURN: the species
+	 * THROWS: NullPointerException if particles is null.
+	 */
+	static FishSpecies pickSpecies(Particles particles)
+	{
+		Checks.notNull(particles, "particles");
+		double roll = particles.between(0, FishSpecies.TOTAL_WEIGHT);
+		for (FishSpecies species : FishSpecies.ALL_SPECIES)
+		{
+			roll -= species.weight;
+			if (roll < 0)
+			{
+				return species;
+			}
+		}
+		return FishSpecies.TROUT;
+	}
+
+	/**
+	 * WHAT: The kinds of fish in cave pools, with how each looks.
+	 * FUNCTION: Each has its back, belly and fin colours, a sheen band colour (NO_BAND for none), its markings
+	 * (see Markings) and their colour, whether it has seeing eyes, its body depth and size, and how common it is.
+	 * WHY: The overlay draws every species with one drawFish() and one drawSwimmer(); only these values change.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Not applicable (an enum).
+	 * THROWS: Nothing.
+	 */
+	enum FishSpecies
+	{
+		/** Olive back, pink sheen and dark speckles. */
+		TROUT(0x55663A, 0xE4DCC0, 0x7A7F55, 0xD88A98, Markings.SPOTS, 0x1E2014, true, 0.36, 1.0, 3),
+		/** Blue-grey back and a bright silver belly. */
+		SALMON(0x4F6878, 0xE6EEF2, 0x8CA0AC, 0x9AD0D0, Markings.NONE, 0, true, 0.34, 1.1, 3),
+		/** A deep body with a gold belly, dark bars and orange fins. */
+		PERCH(0x6E7A2E, 0xE8C878, 0xD0702A, FishSpecies.NO_BAND, Markings.BARS, 0x2A3018, true, 0.46, 0.9, 2),
+		/** Pale pink and slender, with no seeing eyes: it has lived in the dark for ever. */
+		BLIND(0xD8B4B0, 0xF4E4E0, 0xE8C8C4, FishSpecies.NO_BAND, Markings.NONE, 0, false, 0.3, 0.8, 2),
+		/** Dark navy with glowing teal spots; rare. */
+		GLOWFISH(0x1E2A44, 0x5A6E8A, 0x34486A, FishSpecies.NO_BAND, Markings.GLOW, 0x7FF0E0, true, 0.4, 0.85, 1),
+		/** A flat, mottled brown bottom feeder with long whiskers and no scales. */
+		CATFISH(0x4A3A2C, 0xB8A488, 0x5C4A38, FishSpecies.NO_BAND, Markings.WHISKERS, 0x2A2018, true, 0.34, 1.15, 2),
+		/** A big, deep bronze fish with large scales; rare. */
+		CARP(0x7A5A24, 0xE0C080, 0x9A6A30, 0xE8B060, Markings.BIG_SCALES, 0x4A3410, true, 0.48, 1.3, 1);
+
+		/** The band colour that means a species has no sheen band. */
+		static final int NO_BAND = -1;
+		/** Every species in order, kept once so picking and lookups don't copy values() each time; never changed. */
+		private static final FishSpecies[] ALL_SPECIES = values();
+		/** Every species' weight added up: the top of pickSpecies()' roll. */
+		static final int TOTAL_WEIGHT = totalWeight();
+
+		// Colours (0xRRGGBB): its back, its belly, its fins, and the sheen band along its side (or NO_BAND).
+		final int back;
+		final int belly;
+		final int fin;
+		final int band;
+		// Its markings and their colour.
+		final Markings markings;
+		final int markColour;
+		// Whether it has seeing eyes (a blind fish's are milky).
+		final boolean eyes;
+		// Its half height as times its half length, its size as times FISH_SIZE, and how often it's picked.
+		final double tall;
+		final double size;
+		final int weight;
+
+		/**
+		 * WHAT: Makes a species.
+		 * FUNCTION: Stores every value given.
+		 * WHY: Each species is a constant.
+		 * PRE: Colours are 0xRRGGBB (band may be NO_BAND); tall is its half height as times its half length; size
+		 * is times FISH_SIZE; weight is 1 or more.
+		 * POST: A new species exists.
+		 * RETURN: Nothing (a constructor).
+		 * THROWS: Nothing.
+		 */
+		FishSpecies(int back, int belly, int fin, int band, Markings markings, int markColour, boolean eyes,
+			double tall, double size, int weight)
+		{
+			this.back = back;
+			this.belly = belly;
+			this.fin = fin;
+			this.band = band;
+			this.markings = markings;
+			this.markColour = markColour;
+			this.eyes = eyes;
+			this.tall = tall;
+			this.size = size;
+			this.weight = weight;
+		}
+
+		/**
+		 * WHAT: A fish's species from a particle's variant.
+		 * FUNCTION: The species at that place in the list, or TROUT when it's out of range.
+		 * WHY: A particle carries its species as a number, and a wrong one must never crash drawing.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: the species
+		 * THROWS: Nothing.
+		 */
+		static FishSpecies of(int variant)
+		{
+			return variant >= 0 && variant < ALL_SPECIES.length ? ALL_SPECIES[variant] : TROUT;
+		}
+
+		/**
+		 * WHAT: Every species' weight added up.
+		 * FUNCTION: Sums weight over ALL_SPECIES.
+		 * WHY: Worked out once, so pickSpecies() doesn't add them up for every fish.
+		 * PRE: ALL_SPECIES is set.
+		 * POST: Nothing changes.
+		 * RETURN: the total weight
+		 * THROWS: Nothing.
+		 */
+		private static int totalWeight()
+		{
+			int total = 0;
+			for (FishSpecies species : ALL_SPECIES)
+			{
+				total += species.weight;
+			}
+			return total;
+		}
+	}
+
+	/**
+	 * WHAT: The markings a fish species has on its body.
+	 * FUNCTION: None, dark spots, glowing spots, dark bars, whiskers (and no scales), or large scales.
+	 * WHY: Markings tell species apart at a glance.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Not applicable (an enum).
+	 * THROWS: Nothing.
+	 */
+	enum Markings
+	{
+		NONE, SPOTS, GLOW, BARS, WHISKERS, BIG_SCALES
 	}
 }

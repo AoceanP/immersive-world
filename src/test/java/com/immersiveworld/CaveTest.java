@@ -29,8 +29,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
 
@@ -38,7 +40,7 @@ import org.junit.Test;
  * WHAT: Tests for cave life: what counts as underground, what spawns there, drips, pool fish, spores and torch dust.
  * FUNCTION: Checks isUnderground(int) around UNDERGROUND_Y, runs Caves.spawn() above and below ground and with the
  * switch off, drops one drip and watches it land and rest, checks which water counts as a pool, that fish stay in
- * their pool and leap in place, and runs Scenery's spores and torch dust.
+ * their pool, leap and swim in place and come in every species, and runs Scenery's spores and torch dust.
  * WHY: Cave life must stay underground; a bat over Lumbridge or spores on the surface would look wrong.
  * PRE: None.
  * POST: Nothing changes.
@@ -73,6 +75,15 @@ public class CaveTest
 	private static final int POOL_CORNER = 50;
 	/** Ten minutes of frames: enough for about twenty leaps, so fish head many ways. */
 	private static final int FISH_FRAMES = 12000;
+	/** Everything that happens in a pool: leaps, swimmers and rises. */
+	private static final Set<Particles.Kind> POOL_KINDS = EnumSet.of(Particles.Kind.FISH, Particles.Kind.SWIMMER,
+		Particles.Kind.RISE);
+	/** How closely a swimmer's heading must match the way it moved over one frame (the cosine of the angle). */
+	private static final double HEADING_MATCH = 0.99;
+	/** How far past the spawn area's edge the far pool sits, in tiles. */
+	private static final int FAR_TILES = 3;
+	/** How many species to pick when checking they all turn up. */
+	private static final int SPECIES_ROLLS = 2000;
 	/** Half a tile, in local units: a tile's middle is this far from each edge. */
 	private static final double HALF_TILE = Ground.TILE_SIZE / 2.0;
 
@@ -176,10 +187,11 @@ public class CaveTest
 	}
 
 	/**
-	 * WHAT: Leaping fish come only with a pool, and never leave it.
+	 * WHAT: Leaping fish, swimmers and rises come only with a pool, and never leave it.
 	 * FUNCTION: Runs Caves underground over a 3 by 3 pool for FISH_FRAMES frames, checking every frame that each
-	 * FISH is inside the pool's middle tile and never below the water, and that fish came and left the water.
-	 * WHY: A fish leaping onto the bank would look wrong.
+	 * FISH, SWIMMER and RISE is inside the pool's middle tile and never below the water, that all three came, and
+	 * that a leaping fish left the water.
+	 * WHY: A fish leaping onto the bank or swimming through rock would look wrong.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: Nothing.
@@ -194,16 +206,18 @@ public class CaveTest
 		Ambience ambience = new Ambience();
 		Particles particles = new Particles(DICE_SEED);
 		double[] middle = centre(1, 1);
+		Set<Particles.Kind> seen = EnumSet.noneOf(Particles.Kind.class);
 		double peak = 0;
 		for (int i = 0; i < FISH_FRAMES; i++)
 		{
 			caves.spawn(particles, true, ambience, middle[0], middle[1], FRAME_SECONDS, NORMAL_SIZE);
 			for (Particles.Particle p : particles.getLive())
 			{
-				if (p.kind != Particles.Kind.FISH)
+				if (!POOL_KINDS.contains(p.kind))
 				{
 					continue;
 				}
+				seen.add(p.kind);
 				peak = Math.max(peak, p.z);
 				assertTrue(p.z >= 0);
 				int across = (int) Math.floor((p.x - middle[0] + HALF_TILE) / Ground.TILE_SIZE);
@@ -213,24 +227,58 @@ public class CaveTest
 			}
 			particles.update(FRAME_SECONDS);
 		}
+		assertEquals(POOL_KINDS, seen);
 		assertTrue(peak > 0);
 	}
 
 	/**
-	 * WHAT: A fish leaps across and lands.
-	 * FUNCTION: Places one FISH at the top of its leap and at its end, checking its height and where it lands.
-	 * WHY: It is placed from where it started, which is what keeps it in its pool.
+	 * WHAT: A pool past the spawn area stays quiet.
+	 * FUNCTION: Runs Caves underground over a 3 by 3 pool with you FAR_TILES tiles beyond the spawn area's edge, for
+	 * FISH_FRAMES frames, checking that no FISH, SWIMMER or RISE ever comes.
+	 * WHY: Out there they would be faded to nothing, so they're skipped instead of wasting the particle budget.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: Nothing.
 	 * THROWS: AssertionError when a check fails.
 	 */
 	@Test
-	public void fishLeapInPlace()
+	public void farPoolsStayQuiet()
+	{
+		Caves caves = new Caves();
+		caves.setUnderground(true);
+		caves.survey(square(POOL_SIDE));
+		Ambience ambience = new Ambience();
+		Particles particles = new Particles(DICE_SEED);
+		double[] middle = centre(1, 1);
+		double hereX = middle[0] + ambience.spawnArea() + FAR_TILES * Ground.TILE_SIZE;
+		for (int i = 0; i < FISH_FRAMES; i++)
+		{
+			caves.spawn(particles, true, ambience, hereX, middle[1], FRAME_SECONDS, NORMAL_SIZE);
+			for (Particles.Particle p : particles.getLive())
+			{
+				assertFalse(POOL_KINDS.contains(p.kind));
+			}
+			particles.update(FRAME_SECONDS);
+		}
+	}
+
+	/**
+	 * WHAT: A fish leaps across and lands, and a swimmer keeps to its circle.
+	 * FUNCTION: Places one FISH at the top of its leap and at its end, checking its height and where it lands, and
+	 * runs one SWIMMER through its life checking it stays SWIM_RADIUS (give or take SWIM_WOBBLE) from its middle and
+	 * faces the way it really moves.
+	 * WHY: Both are placed from where they started, which is what keeps them in their pool.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void fishLeapAndSwimInPlace()
 	{
 		Particles particles = new Particles(DICE_SEED);
 		particles.leaper(Particles.Kind.FISH, PLAYER_SPOT, PLAYER_SPOT, 0, Particles.FISH_LEAP_SECONDS
-			+ Caves.FISH_SPLASH_SECONDS, Caves.FISH_SIZE, Caves.FISH_COLOUR);
+			+ Caves.FISH_SPLASH_SECONDS, Caves.FISH_SIZE, 0, 0);
 		Particles.Particle fish = particles.getLive().get(0);
 		fish.age = Particles.FISH_LEAP_SECONDS / 2;
 		Particles.leap(fish);
@@ -241,6 +289,52 @@ public class CaveTest
 		assertEquals(0, fish.z, FLOAT_TOLERANCE);
 		assertEquals(PLAYER_SPOT + Particles.FISH_LEAP_DISTANCE, fish.x, FLOAT_TOLERANCE);
 		assertTrue(Particles.sinceLanding(fish) > 0);
+		Particles swimmers = new Particles(DICE_SEED);
+		swimmers.swimmer(PLAYER_SPOT, PLAYER_SPOT, Caves.SWIM_LONG, Caves.FISH_SIZE, 0, 0);
+		Particles.Particle swimmer = swimmers.getLive().get(0);
+		double outer = Particles.SWIM_RADIUS + Particles.SWIM_WOBBLE + FLOAT_TOLERANCE;
+		double inner = Particles.SWIM_RADIUS - Particles.SWIM_WOBBLE - FLOAT_TOLERANCE;
+		for (double t = 0; t < Caves.SWIM_LONG - FRAME_SECONDS; t += FRAME_SECONDS)
+		{
+			double fromX = swimmer.x;
+			double fromY = swimmer.y;
+			swimmers.update(FRAME_SECONDS);
+			double away = Math.hypot(swimmer.x - PLAYER_SPOT, swimmer.y - PLAYER_SPOT);
+			assertTrue(away <= outer && away >= inner);
+			double moved = Math.hypot(swimmer.x - fromX, swimmer.y - fromY);
+			double along = (swimmer.vx * (swimmer.x - fromX) + swimmer.vy * (swimmer.y - fromY)) / moved;
+			assertTrue(along > HEADING_MATCH);
+		}
+	}
+
+	/**
+	 * WHAT: Every fish species turns up, the rare glowfish less often than trout, and a fish keeps its species.
+	 * FUNCTION: Picks SPECIES_ROLLS species and counts each; checks every species came, that glowfish came less
+	 * often than trout, that an out-of-range variant reads as TROUT, and that leaper() stores the variant.
+	 * WHY: A pool of all one fish would look fake, and a wrong variant must never crash drawing.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void fishComeInSpecies()
+	{
+		Particles particles = new Particles(DICE_SEED);
+		Map<Caves.FishSpecies, Integer> counts = new EnumMap<>(Caves.FishSpecies.class);
+		for (int i = 0; i < SPECIES_ROLLS; i++)
+		{
+			counts.merge(Caves.pickSpecies(particles), 1, Integer::sum);
+		}
+		assertEquals(Caves.FishSpecies.values().length, counts.size());
+		assertTrue(counts.get(Caves.FishSpecies.GLOWFISH) < counts.get(Caves.FishSpecies.TROUT));
+		assertSame(Caves.FishSpecies.TROUT, Caves.FishSpecies.of(-1));
+		assertSame(Caves.FishSpecies.TROUT, Caves.FishSpecies.of(Caves.FishSpecies.values().length));
+		Caves.FishSpecies perch = Caves.FishSpecies.PERCH;
+		particles.leaper(Particles.Kind.FISH, PLAYER_SPOT, PLAYER_SPOT, 0, Particles.FISH_LEAP_SECONDS,
+			Caves.FISH_SIZE, perch.belly, perch.ordinal());
+		Particles.Particle fish = particles.getLive().get(0);
+		assertSame(perch, Caves.FishSpecies.of(fish.variant));
 	}
 
 	/**

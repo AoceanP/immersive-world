@@ -38,7 +38,7 @@ import java.util.Random;
  * spores and torch dust; caves add drips, bats and fish; butterflies, fireflies and bats wander. A particle's life
  * has three steps:
  * 1. burst() throws a handful out from a footstep, drift() sets one floating on its own path, wander() sets one
- *    snaking about, single() places a still one, or leaper() sets a fish leaping;
+ *    snaking about, single() places a still one, leaper() sets a fish leaping and swimmer() one swimming;
  * 2. update() moves it a bit every frame and lets gravity pull it down;
  * 3. the overlay draws it, and it's removed once its time is up (or, for drifting ones other than leaves and
  *    drips, once it sinks into the ground; a leaf or drip lies there, still, until its time is up).
@@ -66,7 +66,7 @@ final class Particles
 	static final double LEAF_SKID_KEEP = 0;
 	/** The widest random spin a particle gets, in radians per second (from -MAX_SPIN to +MAX_SPIN). */
 	static final double MAX_SPIN = 7;
-	// Fish: a leaper leaps once and its splash ring follows.
+	// Fish: a leaper leaps once and its splash ring follows; a swimmer circles lazily under the surface.
 	/** How long a fish's leap takes, in seconds. */
 	static final double FISH_LEAP_SECONDS = 0.7;
 	/** How far a fish leaps and how high, in local units. */
@@ -74,6 +74,16 @@ final class Particles
 	static final double FISH_LEAP_HEIGHT = 55;
 	/** done * (1 - done) is at most 0.25, halfway through, so four times it tops out at 1. */
 	static final double PARABOLA_PEAK = 4;
+	/** How far a swimmer circles from its middle, in local units, and how far that wavers in and out. */
+	static final double SWIM_RADIUS = 40;
+	static final double SWIM_WOBBLE = 12;
+	/** How fast a swimmer's circle wavers in and out, in radians per second. */
+	static final double SWIM_WOBBLE_SPEED = 0.9;
+	/** The slowest and fastest a swimmer goes round, in radians per second (either way round). */
+	static final double SWIM_TURN_LOW = 0.35;
+	static final double SWIM_TURN_HIGH = 0.7;
+	/** A coin toss: a random number from 0 to 1 below this comes up one way. */
+	static final double COIN_TOSS = 0.5;
 	/** One full circle, in radians: bursts fly out in any direction around it. */
 	static final double FULL_CIRCLE = 2 * Math.PI;
 	/** The fastest a wandering particle turns, in radians per second (from -MAX_TURN to +MAX_TURN). */
@@ -85,8 +95,9 @@ final class Particles
 	 * WHAT: Every kind of particle.
 	 * FUNCTION: The kind decides how it flies (its Spray, for bursts) and how it looks in the overlay. DUST to
 	 * DROPLET are footstep bursts (DUST and POWDER also drift in arrival rings); FLAKE, WISP, MOTE, EMBER, LEAF,
-	 * SMOKE, MIST, BREATH, DRIP and SPORE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; FISH leap
-	 * (see leap()); GLINT stays still. LEAF and DRIP rest on the ground when they land, for the rest of their life.
+	 * SMOKE, MIST, BREATH, DRIP, SPORE and RISE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; FISH
+	 * leap (see leap()) and SWIMMER circle under the water (see swim()); GLINT stays still. LEAF and DRIP rest on
+	 * the ground when they land, for the rest of their life.
 	 * WHY: Effects can just say "a burst of DUST" instead of spelling out every number.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -96,7 +107,7 @@ final class Particles
 	enum Kind
 	{
 		DUST, POWDER, FLECK, GRAIN, GRIT, DROPLET, FLAKE, WISP, MOTE, EMBER, GLINT, LEAF, SMOKE, BUTTERFLY, FIREFLY,
-		MIST, BREATH, DRIP, BAT, SPORE, FISH
+		MIST, BREATH, DRIP, BAT, SPORE, FISH, SWIMMER, RISE
 	}
 
 	/**
@@ -181,7 +192,7 @@ final class Particles
 
 	/**
 	 * WHAT: One particle: its kind, where it is, how fast it's going, its gravity, lifetime, age, spin, sway phase,
-	 * size, colour and start spot.
+	 * size, colour, start spot and variant.
 	 * FUNCTION: Plain fields that update() changes every frame.
 	 * WHY: Plain fields keep the per-frame update fast, since hundreds can be alive at once.
 	 * PRE: Not applicable.
@@ -215,6 +226,8 @@ final class Particles
 		// Where it was made, across the ground; leapers are placed from here so they never stray.
 		final double startX;
 		final double startY;
+		// Which variant of its kind it is, such as a fish's species; 0 for most.
+		int variant;
 
 		/**
 		 * WHAT: Makes a particle that's ready to fly on its own.
@@ -355,7 +368,7 @@ final class Particles
 	 * FUNCTION: Using one iterator, so removing is safe:
 	 * 1. the step is capped at MAX_STEP, so a frozen or minimised client doesn't fling everything away;
 	 * 2. each particle ages, and is removed if its life is over;
-	 * 3. a FISH is placed by its age from its start spot (leap()), and nothing more happens to it;
+	 * 3. a FISH or SWIMMER is placed by its age from its start spot (leap(), swim()), and nothing more happens to it;
 	 * 4. gravity slows its rise (or speeds its fall);
 	 * 5. a wanderer (butterfly, firefly or bat) turns by its spin, swinging from one way to the other over time,
 	 *    and then every particle moves by its speed;
@@ -383,6 +396,11 @@ final class Particles
 			if (leaps(p.kind))
 			{
 				leap(p);
+				continue;
+			}
+			if (swims(p.kind))
+			{
+				swim(p);
 				continue;
 			}
 			p.vz -= p.gravity * step;
@@ -516,20 +534,94 @@ final class Particles
 
 	/**
 	 * WHAT: Sets one fish leaping from a spot.
-	 * FUNCTION: Builds a still Particle whose phase is its heading; update() then places it with leap().
+	 * FUNCTION: Builds a still Particle whose phase is its heading and notes its variant (its species); update()
+	 * then places it with leap().
 	 * WHY: Fish move on fixed arcs from where they start, not on a speed, so they stay in their pool.
-	 * PRE: Client thread. heading is radians; life is in seconds.
+	 * PRE: Client thread. heading is radians; life is in seconds; variant is 0 or more.
 	 * POST: One particle is added, unless the cap is hit.
 	 * RETURN: Nothing.
-	 * THROWS: NullPointerException if kind is null; IllegalArgumentException if life isn't a number above 0.
+	 * THROWS: NullPointerException if kind is null; IllegalArgumentException if life isn't a number above 0 or
+	 * variant is below 0.
 	 */
-	void leaper(Kind kind, double x, double y, double heading, double life, float size, int rgb)
+	void leaper(Kind kind, double x, double y, double heading, double life, float size, int rgb, int variant)
 	{
 		if (!hasRoom())
 		{
 			return;
 		}
-		live.add(new Particle(kind, x, y, 0, 0, 0, 0, 0, life, rgb, 0, heading, size));
+		Checks.atLeast(variant, 0, "variant");
+		Particle p = new Particle(kind, x, y, 0, 0, 0, 0, 0, life, rgb, 0, heading, size);
+		p.variant = variant;
+		live.add(p);
+	}
+
+	/**
+	 * WHAT: Sets one fish swimming in circles under the water around a spot.
+	 * FUNCTION: Builds a SWIMMER whose spin is how fast it goes round (SWIM_TURN_LOW to SWIM_TURN_HIGH, either way
+	 * at random) and whose phase is where on the circle it starts, and places it at once with swim(), as update()
+	 * does every frame after.
+	 * WHY: A pool with fish moving under the surface looks alive between leaps.
+	 * PRE: Client thread. (x, y) is the middle of its circle; life is in seconds; variant is 0 or more.
+	 * POST: One particle is added, unless the cap is hit.
+	 * RETURN: Nothing.
+	 * THROWS: IllegalArgumentException if life isn't a number above 0 or variant is below 0.
+	 */
+	void swimmer(double x, double y, double life, float size, int rgb, int variant)
+	{
+		if (!hasRoom())
+		{
+			return;
+		}
+		Checks.atLeast(variant, 0, "variant");
+		double turn = between(SWIM_TURN_LOW, SWIM_TURN_HIGH) * (between(0, 1) < COIN_TOSS ? -1 : 1);
+		Particle p = new Particle(Kind.SWIMMER, x, y, 0, 0, 0, 0, 0, life, rgb, turn, between(0, FULL_CIRCLE), size);
+		p.variant = variant;
+		swim(p);
+		live.add(p);
+	}
+
+	/**
+	 * WHAT: Whether a kind swims in circles under the water.
+	 * FUNCTION: True for SWIMMER.
+	 * WHY: update() places these with swim() instead of moving them by their speed.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true for swimming fish
+	 * THROWS: Nothing.
+	 */
+	static boolean swims(Kind kind)
+	{
+		return kind == Kind.SWIMMER;
+	}
+
+	/**
+	 * WHAT: Places a swimmer on its circle.
+	 * FUNCTION: Its angle is its phase plus its spin times its age; its distance from the middle is SWIM_RADIUS,
+	 * wavering by SWIM_WOBBLE. Its speed (vx, vy) is set to the unit direction it's really moving (round the circle
+	 * plus the wobble in and out), for the overlay to face it; it's always at height 0.
+	 * WHY: Placing from the middle keeps it exact: it's never more than SWIM_RADIUS + SWIM_WOBBLE from there.
+	 * PRE: p is a SWIMMER.
+	 * POST: p's x, y, z, vx and vy are set.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	static void swim(Particle p)
+	{
+		double angle = p.phase + p.spin * p.age;
+		double wobble = p.age * SWIM_WOBBLE_SPEED + p.phase;
+		double reach = SWIM_RADIUS + SWIM_WOBBLE * Math.sin(wobble);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		p.x = p.startX + cos * reach;
+		p.y = p.startY + sin * reach;
+		p.z = 0;
+		double outward = SWIM_WOBBLE * SWIM_WOBBLE_SPEED * Math.cos(wobble);
+		double round = reach * p.spin;
+		double vx = outward * cos - round * sin;
+		double vy = outward * sin + round * cos;
+		double speed = Math.hypot(vx, vy);
+		p.vx = vx / speed;
+		p.vy = vy / speed;
 	}
 
 	/**

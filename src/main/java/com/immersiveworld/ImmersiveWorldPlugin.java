@@ -51,7 +51,7 @@ import org.slf4j.LoggerFactory;
  * WHAT: Immersive World: the ground reacts as you move, the weather follows the ground, and the world comes alive.
  * FUNCTION: Grass flecks, dust and snow powder kick up from your steps, snow and sand keep your footprints, water
  * ripples and teleports land with a ring of dust; trees drop leaves, fires smoke, butterflies and fireflies wander, and
- * caves drip, flutter and splash.
+ * caves drip, flutter and swim.
  * 1. startUp() adds the world overlay (which plays footsteps, ambience and scenery each frame) and the debug overlays.
  * 2. onGameTick surveys the ground and the scenery around you for the ambience and living world.
  * 3. onGameStateChanged clears everything when a new area loads, so effects never float in the wrong place.

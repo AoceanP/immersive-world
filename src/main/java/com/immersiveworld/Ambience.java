@@ -457,7 +457,7 @@ class Ambience
 	}
 
 	/**
-	 * WHAT: How far from you snow, wisps, pollen, ash, butterflies, drips, bats and fish appear now, in local
+	 * WHAT: How far from you snow, wisps, pollen, ash, butterflies, drips, bats and pool fish appear now, in local
 	 * units each way.
 	 * FUNCTION: SPAWN_AREA times the range.
 	 * WHY: The overlay also fades those particles out towards this edge, so the square they fill has no hard rim.

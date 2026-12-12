@@ -30,6 +30,7 @@ import java.awt.Composite;
 import java.awt.Dimension;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.LinearGradientPaint;
 import java.awt.Paint;
 import java.awt.RenderingHints;
 import java.awt.Shape;
@@ -39,6 +40,7 @@ import java.awt.geom.Arc2D;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.Perspective;
@@ -273,8 +275,21 @@ class WorldOverlay extends Overlay
 	private static final double SPRAY_ALPHA = 0.85;
 	/** A spray drop shrinks to this part of its size by the end of its flight. */
 	private static final double SPRAY_SHRINK = 0.5;
-	/** How far a leaping fish's tail swings either way (radians), and how fast (radians a second). */
+	/** A rise: its second ring starts this far through its life, and the dimple in the middle lasts this long. */
+	private static final double RISE_SECOND_RING = 0.3;
+	private static final double RISE_DIMPLE_LIFE = 0.2;
+	/** The dimple: its radius (times the rise's size, in pixels), colour and strength. */
+	private static final double RISE_DIMPLE_SIZE = 1.2;
+	private static final int RISE_DIMPLE_COLOUR = 0x0A1418;
+	private static final double RISE_DIMPLE_ALPHA = 0.5;
+	/** A fish under the water: how much darker than its back it looks, and how strong. */
+	private static final double SWIMMER_DARK = 0.45;
+	private static final double SWIMMER_ALPHA = 0.7;
+	/** A glowfish's spots still glow faintly through the water: this strong. */
+	private static final double SWIMMER_GLOW_ALPHA = 0.5;
+	/** How far a fish's tail swings either way (radians), and how fast for a swimmer and a leaper (radians/s). */
 	private static final double TAIL_WAG = 0.3;
+	private static final double SWIM_TAIL_SPEED = 6;
 	private static final double LEAP_TAIL_SPEED = 18;
 	// Fish drawing. Point tables hold along, across pairs: along is times its half length (nose at 1), across is
 	// times its half height (back at minus 1, belly at 1). Widths are times its size.
@@ -301,6 +316,26 @@ class WorldOverlay extends Overlay
 	{
 		-0.25, 0.9, -0.5, 1.45, -0.6, 0.7
 	};
+	/** Fin rays, RAY_POINTS points each (from, to): the tail's six, which swing with it, then the back fin's three. */
+	private static final double[] FISH_RAYS =
+	{
+		-0.72, 0, -1.5, -1.35,
+		-0.72, 0, -1.42, -0.75,
+		-0.72, 0, -1.3, -0.2,
+		-0.72, 0, -1.3, 0.2,
+		-0.72, 0, -1.42, 0.75,
+		-0.72, 0, -1.5, 1.35,
+		0.1, -0.95, -0.15, -1.7,
+		-0.1, -0.9, -0.28, -1.5,
+		-0.3, -0.82, -0.42, -1.15
+	};
+	/** How many points each ray takes, and how many of the first rays are the tail's. */
+	private static final int RAY_POINTS = 2;
+	private static final int FISH_TAIL_RAYS = 6;
+	/** How dark the rays are against the fin, how strong, and how wide. */
+	private static final double FISH_RAY_DARK = 0.35;
+	private static final double FISH_RAY_ALPHA = 0.5;
+	private static final double FISH_RAY_WIDTH = 0.04;
 	/** Fins are this see-through. */
 	private static final double FISH_FIN_ALPHA = 0.85;
 	/** Scales: rows from the back down to the belly, from the tail to just behind the head, this far apart. */
@@ -321,13 +356,12 @@ class WorldOverlay extends Overlay
 	/** A scale's arc: it starts at the top and sweeps half a turn round the tail side, in degrees. */
 	private static final double SCALE_ARC_START = 90;
 	private static final double SCALE_ARC_SWEEP = 180;
-	/** A cave trout's colours: its back, belly, fins and spots; and its half height as times its half length. */
-	private static final int FISH_BACK_COLOUR = 0x55663A;
-	private static final int FISH_BELLY_COLOUR = Caves.FISH_COLOUR;
-	private static final int FISH_FIN_COLOUR = 0x7A7F55;
-	private static final int FISH_SPOT_COLOUR = 0x1E2014;
-	private static final double FISH_DEPTH = 0.36;
-	/** Its dark spots, SPOT_VALUES numbers each: along, across and radius (times its half length). */
+	/** The sheen band along the side: where it starts, peaks and ends (across), and its strength at the peak. */
+	private static final double FISH_BAND_TOP = -0.35;
+	private static final double FISH_BAND_BOTTOM = 0.45;
+	private static final float BAND_PEAK = 0.5f;
+	private static final double FISH_BAND_ALPHA = 0.4;
+	/** Spots for spotted and glowing fish, SPOT_VALUES numbers each: along, across, radius (times its half length). */
 	private static final double[] FISH_SPOTS =
 	{
 		0.3, -0.55, 0.06, 0.05, -0.7, 0.07, -0.2, -0.6, 0.06, -0.45, -0.45, 0.05, 0.15, -0.3, 0.05,
@@ -335,6 +369,35 @@ class WorldOverlay extends Overlay
 	};
 	/** How many numbers each spot takes. */
 	private static final int SPOT_VALUES = 3;
+	/** A catfish's mottled blotches: the spots, this many times bigger, this strong. */
+	private static final double FISH_BLOTCH_SIZE = 2;
+	private static final double FISH_BLOTCH_ALPHA = 0.35;
+	/** A carp's scales are this many times bigger, and this strong in its marking colour. */
+	private static final double FISH_BIG_SCALE = 1.6;
+	private static final double FISH_BIG_SCALE_ALPHA = 0.35;
+	/** A catfish's whiskers, WHISKER_POINTS points each (from, bend, to), and their width. */
+	private static final double[] FISH_WHISKERS =
+	{
+		0.95, 0, 1.05, 0.7, 0.55, 1.1,
+		0.95, 0.05, 1.15, 0.45, 0.85, 1.35,
+		0.85, 0.2, 0.9, 0.7, 0.75, 0.95,
+		0.8, 0.25, 0.75, 0.7, 0.6, 0.85
+	};
+	private static final int WHISKER_POINTS = 3;
+	private static final double FISH_WHISKER_WIDTH = 0.04;
+	/** A glowing spot's halo is this many times its radius: big enough to show as a soft glow, not one pixel. */
+	private static final double FISH_GLOW_SIZE = 8;
+	/**
+	 * Bars on barred fish: where each sits along, how wide (along), where it ends (this part of the half height
+	 * below the middle; each runs down from the back), and how strong.
+	 */
+	private static final double[] FISH_BARS =
+	{
+		0.3, 0.05, -0.2, -0.45
+	};
+	private static final double FISH_BAR_WIDTH = 0.12;
+	private static final double FISH_BAR_BOTTOM = 0.2;
+	private static final double FISH_BAR_ALPHA = 0.45;
 	/** The lateral line down its side, and its strength. */
 	private static final double[] FISH_LATERAL =
 	{
@@ -360,19 +423,34 @@ class WorldOverlay extends Overlay
 		0.62, -0.5, 0.12, 0.18
 	};
 	private static final double FISH_HEAD_SHINE_ALPHA = 0.3;
-	/** The eye: where it sits and its radius (times the half height), and its colour. */
+	/** The eye: where it sits and its radius (times the half height), its colour, and a blind fish's milky eye. */
 	private static final double[] FISH_EYE =
 	{
 		0.68, -0.2, 0.24
 	};
 	private static final int FISH_EYE_COLOUR = 0x101418;
+	private static final int FISH_BLIND_EYE_COLOUR = 0xE8D8D8;
 	/** How dark its outline is against its back, how strong and how wide; and how strong its back's shine is. */
 	private static final double FISH_OUTLINE_DARK = 0.4;
-	/** The outline and lateral line colour: its back, darkened by FISH_OUTLINE_DARK. */
-	private static final int FISH_OUTLINE_COLOUR = Glow.blend(FISH_BACK_COLOUR, 0, FISH_OUTLINE_DARK);
 	private static final double FISH_OUTLINE_ALPHA = 0.6;
 	private static final double FISH_LINE_WIDTH = 0.05;
 	private static final double FISH_SHINE_ALPHA = 0.55;
+	/**
+	 * Droplets trailing off a fish: how many, the first one's spot (along, across), the step between them, the
+	 * first one's radius as times its size (each next one DROPLET_SHRINK smaller) and their strength.
+	 */
+	private static final int FISH_DROPLETS = 3;
+	private static final double[] FISH_DROPLET_START =
+	{
+		-1.6, 0.4
+	};
+	private static final double[] FISH_DROPLET_STEP =
+	{
+		-0.5, 0.5
+	};
+	private static final double FISH_DROPLET_SIZE = 0.14;
+	private static final double DROPLET_SHRINK = 0.25;
+	private static final double FISH_DROPLET_ALPHA = 0.8;
 	/** How far a fish tilts nose up as it leaves the water and nose down as it dives back, in radians. */
 	private static final double FISH_TILT = 0.7;
 	/** How fast a bat flaps, in radians per second. */
@@ -814,8 +892,10 @@ class WorldOverlay extends Overlay
 	 * - DRIP: a short falling streak, then a splash ring spreading on the ground;
 	 * - BAT: a dark body with pointed wings that flap fast;
 	 * - SPORE: a small glowing speck (fungus spores, and dust in torch light);
-	 * - FISH: a trout on its leap, tilting nose up then down, with a splash ring and spray where it
+	 * - FISH: a fish of its species on its leap, tilting nose up then down, with a splash ring and spray where it
 	 *   leaves the water and where it lands;
+	 * - SWIMMER: a dark fish shape under the water, its tail swinging (a glowfish's spots still glow);
+	 * - RISE: two rings spreading where a fish took a fly, with a dimple at first.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -886,6 +966,12 @@ class WorldOverlay extends Overlay
 				break;
 			case FISH:
 				drawFish(g, p, x, y, alpha);
+				break;
+			case SWIMMER:
+				drawSwimmer(g, p, x, y, alpha);
+				break;
+			case RISE:
+				drawRise(g, p, x, y, edge);
 				break;
 			case SPORE:
 				light(g, x, y, p.size * SPORE_GLOW, rgb, alpha * SPORE_GLOW_ALPHA);
@@ -1279,11 +1365,69 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Draws a rise: two rings spreading where a fish took a fly from the surface.
+	 * FUNCTION: The first ring spreads over the whole life; the second starts RISE_SECOND_RING through it and
+	 * spreads over the rest. For the first RISE_DIMPLE_LIFE a small dark dimple shows in the middle.
+	 * WHY: Rises are the most common sign of fish in still water, far more than leaps.
+	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; edge is its edge fade.
+	 * POST: The rise is drawn; g's stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawRise(Graphics2D g, Particles.Particle p, double x, double y, double edge)
+	{
+		double life = p.progress();
+		ripple(g, x, y, life, p.size, p.rgb, edge);
+		if (life > RISE_SECOND_RING)
+		{
+			ripple(g, x, y, (life - RISE_SECOND_RING) / (1 - RISE_SECOND_RING), p.size, p.rgb, edge);
+		}
+		if (life < RISE_DIMPLE_LIFE)
+		{
+			double dimple = RISE_DIMPLE_SIZE * p.size;
+			g.setColor(colour(RISE_DIMPLE_COLOUR, edge * RISE_DIMPLE_ALPHA * (1 - life / RISE_DIMPLE_LIFE)));
+			g.fill(oval(x, y, dimple, dimple * SHADOW_FLAT));
+		}
+	}
+
+	/**
+	 * WHAT: Draws a fish swimming under the water: a dark shape with its tail swinging.
+	 * FUNCTION: Turns g to face the way it's swimming (as drawFish() does, from its speed instead of its heading,
+	 * with no tilt), then fills its tail (swinging by TAIL_WAG at SWIM_TAIL_SPEED) and body in its species' back
+	 * colour darkened by SWIMMER_DARK at SWIMMER_ALPHA. A glowfish's spots still glow faintly.
+	 * WHY: Seen through water, a fish is a moving shadow; that's what makes a pool look full of life.
+	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is 0 to 1.
+	 * POST: The fish is drawn; g's transform is as it was and its colour is changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawSwimmer(Graphics2D g, Particles.Particle p, double x, double y, double alpha)
+	{
+		AffineTransform before = g.getTransform();
+		if (!faceFish(g, p, x, y, p.vx, p.vy, 0))
+		{
+			return;
+		}
+		Caves.FishSpecies species = Caves.FishSpecies.of(p.variant);
+		double along = p.size;
+		double across = p.size * species.tall;
+		double wag = TAIL_WAG * Math.sin(p.age * SWIM_TAIL_SPEED + p.phase);
+		g.setColor(colour(Glow.blend(species.back, 0, SWIMMER_DARK), alpha * SWIMMER_ALPHA));
+		g.fill(tail(along, across, wag));
+		g.fill(body(along, across));
+		if (species.markings == Caves.Markings.GLOW)
+		{
+			glowSpots(g, species, along, across, alpha * SWIMMER_GLOW_ALPHA);
+		}
+		g.setTransform(before);
+	}
+
+	/**
 	 * WHAT: Turns g so a fish at (x, y) can be drawn nose along +x.
 	 * FUNCTION: Projects its spot and one LENS_STEP further along (dx, dy) to find which way it faces on screen,
 	 * then moves g's origin to (x, y), turns it that way plus tilt, and mirrors it when it faces left so it's never
 	 * upside down (a mirrored fish's tilt is turned round to match).
-	 * WHY: Keeps drawFish() short; a fish must face the way it leaps on screen, whichever way the camera turns.
+	 * WHY: Shared by leaping and swimming fish; a fish must face its way on screen, whichever way the camera turns.
 	 * PRE: Client thread, while rendering; (dx, dy) is the way it's going across the ground; tilt is radians, nose
 	 * up being minus for a fish facing right.
 	 * POST: g is turned when this returns true; unchanged when false.
@@ -1312,7 +1456,7 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: A fish's tail, swung to one side.
 	 * FUNCTION: FISH_TAIL scaled by along and across, turned by wag radians about where it joins the body.
-	 * WHY: A swinging tail is what makes a leaping fish look alive.
+	 * WHY: A swinging tail is what makes a fish shape swim.
 	 * PRE: along and across are its half length and half height in pixels.
 	 * POST: Nothing changes.
 	 * RETURN: the tail outline
@@ -1327,14 +1471,18 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
-	 * WHAT: Draws a trout mid-leap, nose up as it leaves the water and down as it dives.
+	 * WHAT: Draws a fish mid-leap in its species' colours, nose up as it leaves the water and down as it dives.
 	 * FUNCTION: Projects a point ahead along its heading to find which way it faces on screen, turns g that way
 	 * (mirrored when it faces left, so it's never upside down) and tilts it by FISH_TILT from nose up to nose down
-	 * over the leap. Then, in its own space: the tail (swinging by TAIL_WAG) and fins in FISH_FIN_COLOUR; the body
-	 * shaded from FISH_BACK_COLOUR to FISH_BELLY_COLOUR; inside the body its scales, spots, lateral line and a shine
-	 * on its head; an outline; then its gill, mouth, back shine and eye. Nothing is drawn once it's back in the water.
-	 * WHY: Shading, scales and spots make it read as a real fish; the tilt makes the arc read as a leap.
-	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is 0 to 1.
+	 * over the leap. Then, in its own space: droplets trailing behind (fading over the leap); the tail (swinging by
+	 * TAIL_WAG) and fins in its fin colour with darker rays; the body shaded from its back colour to its belly;
+	 * inside the body its sheen band, scales, markings, lateral line and a shine on its head; an outline; then its
+	 * gill, mouth, back shine, a catfish's whiskers and the eye (milky for a blind fish). Nothing is drawn once it's
+	 * back in the water.
+	 * WHY: Shading, scales and markings make each species read as a real fish; the tilt and droplets make the arc
+	 * read as a leap.
+	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is 0 to 1; p.variant is
+	 * its species (Caves.FishSpecies.of()).
 	 * POST: The fish is drawn; g's transform and clip are as they were (the skin is drawn on a copy of g); its
 	 * stroke, paint and colour are changed.
 	 * RETURN: Nothing.
@@ -1353,22 +1501,25 @@ class WorldOverlay extends Overlay
 		{
 			return;
 		}
+		Caves.FishSpecies species = Caves.FishSpecies.of(p.variant);
 		double along = p.size;
-		double across = p.size * FISH_DEPTH;
-		g.setColor(colour(FISH_FIN_COLOUR, alpha * FISH_FIN_ALPHA));
+		double across = p.size * species.tall;
+		droplets(g, along, across, alpha * (1 - done));
+		g.setColor(colour(species.fin, alpha * FISH_FIN_ALPHA));
 		double wag = TAIL_WAG * Math.sin(p.age * LEAP_TAIL_SPEED + p.phase);
 		g.fill(tail(along, across, wag));
 		g.fill(shape(FISH_BACK_FIN, along, across));
 		g.fill(shape(FISH_BELLY_FIN, along, across));
+		finRays(g, species, along, across, wag, alpha);
 		Path2D.Double body = body(along, across);
-		g.setPaint(new GradientPaint(0, (float) -across, colour(FISH_BACK_COLOUR, alpha), 0, (float) across,
-			colour(FISH_BELLY_COLOUR, alpha)));
+		g.setPaint(new GradientPaint(0, (float) -across, colour(species.back, alpha), 0, (float) across,
+			colour(species.belly, alpha)));
 		g.fill(body);
 		Graphics2D skin = (Graphics2D) g.create();
 		try
 		{
 			skin.clip(body);
-			fishSkin(skin, along, across, alpha);
+			fishSkin(skin, species, along, across, alpha);
 		}
 		finally
 		{
@@ -1376,7 +1527,7 @@ class WorldOverlay extends Overlay
 		}
 		g.setStroke(new BasicStroke((float) (p.size * FISH_LINE_WIDTH), BasicStroke.CAP_ROUND,
 			BasicStroke.JOIN_ROUND));
-		g.setColor(colour(FISH_OUTLINE_COLOUR, alpha * FISH_OUTLINE_ALPHA));
+		g.setColor(colour(Glow.blend(species.back, 0, FISH_OUTLINE_DARK), alpha * FISH_OUTLINE_ALPHA));
 		g.draw(body);
 		Path2D.Double gill = new Path2D.Double();
 		gill.moveTo(alongOf(FISH_GILL, 0, along), acrossOf(FISH_GILL, 0, across));
@@ -1386,28 +1537,129 @@ class WorldOverlay extends Overlay
 		g.draw(line(FISH_MOUTH, along, across));
 		g.setColor(colour(Glow.WHITE_RGB, alpha * FISH_SHINE_ALPHA));
 		g.draw(line(FISH_SHINE, along, across));
-		fishEye(g, along, across, alpha);
+		if (species.markings == Caves.Markings.WHISKERS)
+		{
+			whiskers(g, species, along, across, alpha);
+		}
+		fishEye(g, species, along, across, alpha);
 		g.setTransform(before);
 	}
 
 	/**
+	 * WHAT: Draws the droplets trailing off a leaping fish.
+	 * FUNCTION: FISH_DROPLETS drops in Caves.DRIP_COLOUR, from FISH_DROPLET_START back past its tail by
+	 * FISH_DROPLET_STEP each, every one DROPLET_SHRINK smaller than the last.
+	 * WHY: Water shaken off as it flies makes the arc read as a leap out of the water.
+	 * PRE: Client thread, while rendering; g is in the fish's own space; alpha already fades over the leap.
+	 * POST: The droplets are drawn; g's colour is changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void droplets(Graphics2D g, double along, double across, double alpha)
+	{
+		g.setColor(colour(Caves.DRIP_COLOUR, alpha * FISH_DROPLET_ALPHA));
+		for (int i = 0; i < FISH_DROPLETS; i++)
+		{
+			g.fill(circle((FISH_DROPLET_START[0] + FISH_DROPLET_STEP[0] * i) * along,
+				(FISH_DROPLET_START[1] + FISH_DROPLET_STEP[1] * i) * across,
+				FISH_DROPLET_SIZE * along * (1 - DROPLET_SHRINK * i)));
+		}
+	}
+
+	/**
+	 * WHAT: Draws the rays in a fish's tail and back fin.
+	 * FUNCTION: Thin lines from FISH_RAYS in its fin colour darkened by FISH_RAY_DARK; the first FISH_TAIL_RAYS
+	 * are turned by wag about the tail's root, so they swing with the tail.
+	 * WHY: Rays make the fins read as fins rather than flat shapes.
+	 * PRE: Client thread, while rendering; g is in the fish's own space; wag is the tail's swing in radians.
+	 * POST: The rays are drawn; g's transform is as it was; its stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void finRays(Graphics2D g, Caves.FishSpecies species, double along, double across, double wag,
+		double alpha)
+	{
+		g.setStroke(new BasicStroke((float) (along * FISH_RAY_WIDTH), BasicStroke.CAP_ROUND,
+			BasicStroke.JOIN_ROUND));
+		g.setColor(colour(Glow.blend(species.fin, 0, FISH_RAY_DARK), alpha * FISH_RAY_ALPHA));
+		AffineTransform straight = g.getTransform();
+		g.rotate(wag, alongOf(FISH_TAIL, 0, along), acrossOf(FISH_TAIL, 0, across));
+		for (int ray = 0; ray < FISH_RAYS.length / 2 / RAY_POINTS; ray++)
+		{
+			if (ray == FISH_TAIL_RAYS)
+			{
+				g.setTransform(straight);
+			}
+			int from = ray * RAY_POINTS;
+			g.draw(new Line2D.Double(alongOf(FISH_RAYS, from, along), acrossOf(FISH_RAYS, from, across),
+				alongOf(FISH_RAYS, from + 1, along), acrossOf(FISH_RAYS, from + 1, across)));
+		}
+		g.setTransform(straight);
+	}
+
+	/**
 	 * WHAT: Draws the markings inside a fish's body.
-	 * FUNCTION: Rows of half-circle scales, its dark spots, its lateral line and a highlight on its head.
-	 * WHY: Keeps drawFish() short; the texture is what makes it a fish rather than a shape.
+	 * FUNCTION: Its sheen band (when it has one) as a soft stripe along its side, rows of half-circle scales (big
+	 * ones for BIG_SCALES, none for WHISKERS), its spots, glowing spots, bars or mottled blotches, its lateral line
+	 * and a highlight on its head.
+	 * WHY: Keeps drawFish() short; these are what tell the species apart.
 	 * PRE: Client thread, while rendering; g is in the fish's own space and clipped to its body.
 	 * POST: The markings are drawn; g's stroke, paint and colour are changed.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void fishSkin(Graphics2D g, double along, double across, double alpha)
+	private void fishSkin(Graphics2D g, Caves.FishSpecies species, double along, double across, double alpha)
 	{
-		scales(g, along, across, colour(Glow.blend(FISH_BACK_COLOUR, 0, FISH_SCALE_DARK), alpha * FISH_SCALE_ALPHA));
-		g.setColor(colour(FISH_SPOT_COLOUR, alpha));
-		for (int i = 0; i < FISH_SPOTS.length; i += SPOT_VALUES)
+		if (species.band != Caves.FishSpecies.NO_BAND)
 		{
-			g.fill(circle(FISH_SPOTS[i] * along, FISH_SPOTS[i + 1] * across, FISH_SPOTS[i + 2] * along));
+			Color clear = colour(species.band, 0);
+			g.setPaint(new LinearGradientPaint(0, (float) (FISH_BAND_TOP * across), 0,
+				(float) (FISH_BAND_BOTTOM * across),
+				new float[]
+				{
+					0, BAND_PEAK, 1
+				},
+				new Color[]
+				{
+					clear, colour(species.band, alpha * FISH_BAND_ALPHA), clear
+				}));
+			g.fill(new Rectangle2D.Double(-along, -across, along * 2, across * 2));
 		}
-		g.setColor(colour(FISH_OUTLINE_COLOUR, alpha * FISH_LATERAL_ALPHA));
+		if (species.markings == Caves.Markings.BIG_SCALES)
+		{
+			scales(g, along, across, FISH_BIG_SCALE, colour(species.markColour, alpha * FISH_BIG_SCALE_ALPHA));
+		}
+		else if (species.markings != Caves.Markings.WHISKERS)
+		{
+			scales(g, along, across, 1, colour(Glow.blend(species.back, 0, FISH_SCALE_DARK), alpha * FISH_SCALE_ALPHA));
+		}
+		switch (species.markings)
+		{
+			case SPOTS:
+				spots(g, along, across, 1, colour(species.markColour, alpha));
+				break;
+			case GLOW:
+				glowSpots(g, species, along, across, alpha);
+				break;
+			case WHISKERS:
+				spots(g, along, across, FISH_BLOTCH_SIZE, colour(species.markColour, alpha * FISH_BLOTCH_ALPHA));
+				break;
+			case BARS:
+			{
+				g.setColor(colour(species.markColour, alpha * FISH_BAR_ALPHA));
+				double barWidth = FISH_BAR_WIDTH * along;
+				for (double bar : FISH_BARS)
+				{
+					g.fill(new Rectangle2D.Double(bar * along - barWidth / 2, -across, barWidth,
+						(1 + FISH_BAR_BOTTOM) * across));
+				}
+				break;
+			}
+			default:
+				break;
+		}
+		g.setStroke(new BasicStroke((float) (along * FISH_SCALE_WIDTH)));
+		g.setColor(colour(Glow.blend(species.back, 0, FISH_OUTLINE_DARK), alpha * FISH_LATERAL_ALPHA));
 		g.draw(line(FISH_LATERAL, along, across));
 		g.setColor(colour(Glow.WHITE_RGB, alpha * FISH_HEAD_SHINE_ALPHA));
 		g.fill(oval(alongOf(FISH_HEAD_SHINE, 0, along), acrossOf(FISH_HEAD_SHINE, 0, across),
@@ -1417,22 +1669,22 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: Draws rows of half-circle scales.
 	 * FUNCTION: Rows FISH_SCALE_ROW apart from FISH_SCALE_TOP to FISH_SCALE_BOTTOM, each a line of arcs
-	 * FISH_SCALE_STEP apart from FISH_SCALE_FROM to FISH_SCALE_TO, every other row shifted half a step. Each arc
-	 * bulges toward the tail.
-	 * WHY: Overlapping scales give the body a texture.
+	 * FISH_SCALE_STEP apart from FISH_SCALE_FROM to FISH_SCALE_TO, every other row shifted half a step; every
+	 * spacing, size and line width is times grow. Each arc bulges toward the tail.
+	 * WHY: Overlapping scales give the body a texture; carp get bigger ones.
 	 * PRE: Client thread, while rendering; g is in the fish's own space and clipped to its body.
 	 * POST: The scales are drawn; g's stroke and colour are changed.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private static void scales(Graphics2D g, double along, double across, Color ink)
+	private static void scales(Graphics2D g, double along, double across, double grow, Color ink)
 	{
-		g.setStroke(new BasicStroke((float) (along * FISH_SCALE_WIDTH)));
+		g.setStroke(new BasicStroke((float) (along * FISH_SCALE_WIDTH * grow)));
 		g.setColor(ink);
-		double radius = FISH_SCALE_SIZE * along;
-		double step = FISH_SCALE_STEP;
+		double radius = FISH_SCALE_SIZE * grow * along;
+		double step = FISH_SCALE_STEP * grow;
 		int row = 0;
-		for (double down = FISH_SCALE_TOP; down <= FISH_SCALE_BOTTOM; down += FISH_SCALE_ROW, row++)
+		for (double down = FISH_SCALE_TOP; down <= FISH_SCALE_BOTTOM; down += FISH_SCALE_ROW * grow, row++)
 		{
 			double offset = row % 2 == 0 ? 0 : step / 2;
 			for (double on = FISH_SCALE_FROM + offset; on <= FISH_SCALE_TO; on += step)
@@ -1444,19 +1696,85 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Draws a fish's spots, or a catfish's blotches.
+	 * FUNCTION: A filled circle for each of FISH_SPOTS, its radius times grow, in ink.
+	 * WHY: Spotted trout and mottled catfish share the same spots, only bigger and fainter.
+	 * PRE: Client thread, while rendering; g is in the fish's own space and clipped to its body.
+	 * POST: The spots are drawn; g's colour is changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void spots(Graphics2D g, double along, double across, double grow, Color ink)
+	{
+		g.setColor(ink);
+		for (int i = 0; i < FISH_SPOTS.length; i += SPOT_VALUES)
+		{
+			g.fill(circle(FISH_SPOTS[i] * along, FISH_SPOTS[i + 1] * across, FISH_SPOTS[i + 2] * along * grow));
+		}
+	}
+
+	/**
+	 * WHAT: Draws a glowfish's glowing spots.
+	 * FUNCTION: A soft light FISH_GLOW_SIZE times each spot's radius, at each of FISH_SPOTS, in its marking colour.
+	 * WHY: Shared by a leaping glowfish and one swimming under the water, whose spots still show.
+	 * PRE: Client thread, while rendering; g is in the fish's own space; alpha is 0 to 1.
+	 * POST: The spots are drawn; g's settings are as they were.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void glowSpots(Graphics2D g, Caves.FishSpecies species, double along, double across, double alpha)
+	{
+		for (int i = 0; i < FISH_SPOTS.length; i += SPOT_VALUES)
+		{
+			light(g, FISH_SPOTS[i] * along, FISH_SPOTS[i + 1] * across, FISH_SPOTS[i + 2] * along * FISH_GLOW_SIZE,
+				species.markColour, alpha);
+		}
+	}
+
+	/**
+	 * WHAT: Draws a catfish's whiskers.
+	 * FUNCTION: Each of FISH_WHISKERS is a curve from its mouth (from, bend, to), in its marking colour.
+	 * WHY: Whiskers are what make a catfish a catfish.
+	 * PRE: Client thread, while rendering; g is in the fish's own space.
+	 * POST: The whiskers are drawn; g's stroke and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private static void whiskers(Graphics2D g, Caves.FishSpecies species, double along, double across, double alpha)
+	{
+		g.setStroke(new BasicStroke((float) (along * FISH_WHISKER_WIDTH), BasicStroke.CAP_ROUND,
+			BasicStroke.JOIN_ROUND));
+		g.setColor(colour(species.markColour, alpha));
+		for (int from = 0; from < FISH_WHISKERS.length / 2; from += WHISKER_POINTS)
+		{
+			Path2D.Double whisker = new Path2D.Double();
+			whisker.moveTo(alongOf(FISH_WHISKERS, from, along), acrossOf(FISH_WHISKERS, from, across));
+			whisker.quadTo(alongOf(FISH_WHISKERS, from + 1, along), acrossOf(FISH_WHISKERS, from + 1, across),
+				alongOf(FISH_WHISKERS, from + 2, along), acrossOf(FISH_WHISKERS, from + 2, across));
+			g.draw(whisker);
+		}
+	}
+
+	/**
 	 * WHAT: Draws a fish's eye.
-	 * FUNCTION: A dark eye with a white glint.
+	 * FUNCTION: A seeing eye is dark with a white glint; a blind fish's is a small milky spot.
 	 * WHY: Keeps drawFish() short.
 	 * PRE: Client thread, while rendering; g is in the fish's own space.
 	 * POST: The eye is drawn; g's colour is changed.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private static void fishEye(Graphics2D g, double along, double across, double alpha)
+	private static void fishEye(Graphics2D g, Caves.FishSpecies species, double along, double across, double alpha)
 	{
 		double eye = FISH_EYE[2] * across;
 		double eyeX = FISH_EYE[0] * along;
 		double eyeY = FISH_EYE[1] * across;
+		if (!species.eyes)
+		{
+			g.setColor(colour(FISH_BLIND_EYE_COLOUR, alpha));
+			g.fill(circle(eyeX, eyeY, eye / 2));
+			return;
+		}
 		g.setColor(colour(FISH_EYE_COLOUR, alpha));
 		g.fill(circle(eyeX, eyeY, eye));
 		g.setColor(colour(Glow.WHITE_RGB, alpha));
@@ -1728,9 +2046,9 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: How much a particle fades near the edge of the Particle range.
-	 * FUNCTION: For things spread around you (flakes, wisps, motes, butterflies, drips, bats and fish), takes its
-	 * distance from you along x or y, whichever is further, as a part of Ambience.spawnArea(), and passes it to
-	 * edgeFade(double). Other kinds don't fade.
+	 * FUNCTION: For things spread around you (flakes, wisps, motes, butterflies, drips, bats, fish, swimmers and
+	 * rises), takes its distance from you along x or y, whichever is further, as a part of Ambience.spawnArea(), and
+	 * passes it to edgeFade(double). Other kinds don't fade.
 	 * WHY: Weather fills a square around you; fading it out towards the edge hides the square's rim.
 	 * PRE: Client thread, while rendering, after render() noted where you stand.
 	 * POST: Nothing changes.
@@ -1748,6 +2066,8 @@ class WorldOverlay extends Overlay
 			case DRIP:
 			case BAT:
 			case FISH:
+			case SWIMMER:
+			case RISE:
 			{
 				double away = Math.max(Math.abs(p.x - hereX), Math.abs(p.y - hereY));
 				return edgeFade(away / ambience.spawnArea());

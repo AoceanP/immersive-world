@@ -40,14 +40,14 @@ the game already draws and paints effects over the scene. It never changes the s
 particle (nearest-pixel scaling, which is quickest), instead of building a radial gradient for every particle every
 frame, so every quality uses it.
 
-## Lens and range (1.3.0; fish 1.5.0)
+## Lens and range (1.3.0; fish 1.5.0 and 1.6.0)
 
 At every quality, things tuned in pixels (flakes, sparks, grains, leaves, butterflies, fireflies, motes, glints, bats,
-drips, spores, fish and their shadows) are scaled by how many pixels a local unit covers where they are. The overlay
-projects a second point one tile to the side, along the camera's turn so it only moves across the screen, through the
-game's own projection, so the measure follows the zoom, the distance and GPU or CPU drawing alike. 0.35 pixels per unit
-draws them as tuned; the scale is kept between 0.6 and 1.8. Puffs are already sized in local units, and wisps are drawn
-between two projected points, so they're left alone.
+drips, spores, fish, swimmers, rises and their shadows) are scaled by how many pixels a local unit covers where they
+are. The overlay projects a second point one tile to the side, along the camera's turn so it only moves across the
+screen, through the game's own projection, so the measure follows the zoom, the distance and GPU or CPU drawing alike.
+0.35 pixels per unit draws them as tuned; the scale is kept between 0.6 and 1.8. Puffs are already sized in local units,
+and wisps are drawn between two projected points, so they're left alone.
 
 **Particle range** (50% to 200%, key `particleRange`) scales the ambience survey (7 tiles), the spawn square (6
 tiles), the scenery survey (10 tiles) and, by the area, every rate cap, the scenery spot cap and the per-frame cap, so
@@ -58,7 +58,7 @@ square, which leaves default weather slightly fainter at its rim than 1.2.0. The
 turn, `Perspective.UNIT14`), unlike your 11-bit orientation. **Particle density** is the old Effect size; its key stays
 `effectSize` so saved settings carry over.
 
-## Caves (1.4.0; fish 1.5.0)
+## Caves (1.4.0; fish 1.5.0 and 1.6.0)
 
 The game keeps nearly every dungeon, mine and cave on an underground copy of the map, 6400 tiles north of the
 surface, so `Caves.isUnderground(int)` is one rule: world y 9000 or more (from `WorldPoint.fromLocalInstance`, so
@@ -69,13 +69,22 @@ Underground, with Cave life on, `Caves` spawns over the ambience's spawn area an
 650 units a second from ceiling height and rest 0.7 s on the ground for a splash ring (`Particles.rests()`, like
 leaves); a bat (about one every 8 s) starts near the edge and wanders across; cool mist puffs hug the floor.
 Fish only live in pools the ambience survey found (once a tick, with Cave life on): only water tiles whose four
-neighbours are water too. Fish leap there (`Particles.leap()`, 0.05 a second for each pool tile, at most 0.25),
-placed from where they started every frame (not moved by speed), so a leap that starts and lands 35 units either
-side of a pool tile's middle can't drift onto rock. A leap takes 0.7 s and goes 70 units across and 55 up; a ring
-(0.6 s) and spray mark each end. Pool tiles past the spawn area's edge are skipped, as they would be faded out.
-Each fish is drawn as a spotted cave trout, its tail swinging as it flies.
+neighbours are water too. Three things happen there, each placed from where it started every frame (not moved by
+speed), so none can drift onto rock:
+- leaps (`Particles.leap()`, 0.05 a second for each pool tile, at most 0.25): start and land 35 units either side
+  of a pool tile's middle; a leap takes 0.7 s and goes 70 units across and 55 up, with a ring (0.6 s) and spray at
+  each end and droplets trailing off the fish;
+- swimmers (`Particles.swim()`, 0.03 a second for each pool tile, at most 0.3, each lasting 10 to 16 s): dark fish
+  shapes circling 40 units (give or take 12) round a pool tile's middle, which keeps them inside that tile (52 units
+  at most, under half a tile), tails swinging;
+- rises (0.05 a second for each pool tile, at most 0.4): two spreading rings within 50 units of a pool tile's
+  middle, where a fish took a fly.
+Pool tiles past the spawn area's edge are skipped, as they would be faded out. Each fish is one of
+`Caves.FishSpecies` (trout, salmon, perch, blind cave fish, glowfish, catfish, carp), picked by weight, so glowfish
+and carp are rare; the species rides on the particle's `variant` and sets its colours, markings (spots, glowing
+spots, bars, whiskers or big scales), eyes, depth and size.
 `Scenery` adds glowing `SPORE` specks from objects named fungus, fungi, mushroom or toadstool, and warm specks of
-dust around its fires and torches. Drips, bats and fish fade at the range's edge like the weather.
+dust around its fires and torches. Drips, bats, fish, swimmers and rises fade at the range's edge like the weather.
 
 ## Hiding behind things (1.4.1)
 
@@ -167,7 +176,7 @@ underground, spores and torch dust) from random spots, at a rate per spot with a
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
 | `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look (with `Quality`) and Debug sections. |
-| `Particles.java`, `Motion.java`, `Checks.java` | Shared engine, copied from the other Immersive plugins; Particles gains ground and living-world kinds, wander() and leaper(). |
+| `Particles.java`, `Motion.java`, `Checks.java` | Shared engine, copied from the other Immersive plugins; Particles gains ground and living-world kinds, wander(), leaper() and swimmer(). |
 
 ## Checks before push
 

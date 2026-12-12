@@ -45,7 +45,7 @@ The plugin also looks at the objects near you every game tick: trees, fires, fou
 - **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
 - **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.
 - **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
-- **Cave life:** underground, water drips from the ceiling and leaves a little splash ring where it lands, bats flit across now and then, trout leap from cave pools with a splash and spray, cool mist hugs the floor, fungus gives off glowing green spores, and dust hangs in the light around torches.
+- **Cave life:** underground, water drips from the ceiling and leaves a little splash ring where it lands, bats flit across now and then, cave pools come alive with fish (dark shapes circling under the surface, rings where they rise for flies, and leaps with a splash and spray; trout, salmon, perch, whiskered catfish, pale blind cave fish, and the odd big carp or glowing glowfish), cool mist hugs the floor, fungus gives off glowing green spores, and dust hangs in the light around torches.
 
 When the screen is already busy, the living world waits, so your own footsteps always have room.
 
