@@ -27,6 +27,7 @@ the game already draws and paints effects over the scene. It never changes the s
 | Swamp life | Swamp water (texture 25) nearby | Blinking fireflies and low creeping mist |
 | Cave life | Underground: world y 9000 or more | Drips with splash rings, bats, fish in pools, floor mist; spores from fungus and dust in torch light |
 | Surface grid | Debug switch | Outlines each nearby tile in its ground colour; a box with the raw data under you |
+| Show occluders | Debug switch | Outlines what can hide effects: blue by real surface, orange by one distance |
 
 ## Look (1.1.0)
 
@@ -86,23 +87,39 @@ spots, bars, whiskers or big scales), eyes, depth and size.
 `Scenery` adds glowing `SPORE` specks from objects named fungus, fungi, mushroom or toadstool, and warm specks of
 dust around its fires and torches. Drips, bats, fish, swimmers and rises fade at the range's edge like the weather.
 
-## Hiding behind things (1.4.1)
+## Hiding behind things (1.4.1; real shapes 1.6.1)
 
 The overlay paints over the finished scene, so `Occlusion` decides what an effect is behind. Each frame it keeps
 screen shapes out to one tile past the scenery's reach (at least 8 tiles):
 
-- walls and game objects on your floor, plus walls, game objects and floor tiles on every floor above that the
-  game draws. Roofs and the tops of tall buildings sit on the upper floors. The game hides those floors while you
-  or the camera stand on a tile under a roof, and so does the Hide roofs option or a roof removal plugin; then
-  only your floor counts.
+- walls, wall decorations and game objects on your floor, plus walls, wall decorations, game objects and floor
+  tiles on every floor above that the game draws. Roofs and the tops of tall buildings sit on the upper floors. The
+  game hides those floors while you or the camera stand on a tile under a roof, and so does the Hide roofs option
+  or a roof removal plugin; then only your floor counts.
 - raised ground on your floor: bridges (docks) and tiles whose highest corner stands more than half a tile
   above the lowest corner around them (cliffs, mounds). Flat ground and gentle slopes are skipped.
 - the walls, objects and deck tiles of each boat within reach. Each boat is its own world view, measured from
   where it sits on the main map.
 
-Shapes that miss the canvas are dropped. An effect is hidden when its screen point is inside a shape nearer the
-camera by more than the margin: half a tile for walls and objects, a whole tile for ground and decks, so the tile
-an effect lies on never hides it.
+Shapes that miss the canvas are dropped. On the main map each shape also keeps where its real surface comes from:
+the model of a wall, decoration or object, placed and turned as the game draws it, or a floor tile's four corner
+heights. An effect is hidden when its screen point is inside a shape and a drawn face of that surface under the
+point is nearer the camera, through the air and counting the effect's height, by more than a quarter of a tile
+(a whole tile for floor tiles, whose two triangles can sit a little off the game's smoothed ground height).
+Corners are weighted by their distance, as perspective does, and the mesh is only built the first time an effect
+falls inside the shape that frame.
+
+Up to 1.6.0 each object had one distance, from its anchor. That leaked past big things: a tree canopy or a roof
+reaches out over effects nearer the camera than its trunk or middle, and a wall stands on its tile's edge, so the
+tile behind it read as level with it. Boats (their own world view moves their models) and models with more than
+3,000 faces still use one distance with a margin: half a tile for walls and objects, a whole tile for decks.
+
+The **Show occluders** debug switch outlines what was kept: blue when tested by its real surface, orange
+when tested by one distance. It draws even when no effects are showing.
+
+Raised ground and floor tiles read their corner heights from the view's array, indexed by scene tile. Up to 1.6.0
+they came from the scene's extended array, which is 40 tiles bigger on every side, so cliffs and mounds were
+judged from ground 40 tiles away. Tiles in a bridge column read the floor above, as the game draws decks.
 
 Animated objects, such as many torches, can report no height, so `Scenery.topOf()` measures their shape
 instead, and smoke rises from the flame rather than the base.
@@ -171,7 +188,7 @@ underground, spores and torch dust) from random spots, at a rate per spot with a
 | `Scenery.java` | Finds trees, fires, fountains and fungus near you by name; spawns leaves, smoke, sparks, mist, spores and torch dust. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
-| `Occlusion.java` | Screen shapes and camera distance each frame of walls and objects (your floor and the drawn floors above), raised ground, docks and boats; skips effects hidden behind them. |
+| `Occlusion.java` | Screen shapes each frame of walls, decorations and objects (your floor and the drawn floors above), raised ground, docks and boats; tests effects against their real model or tile surface (one distance for boats); outlines them for Show occluders. |
 | `Glow.java` | Bakes one soft picture per colour (puff or white-hot light), up to 128 cached, and stretches it over each particle. |
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |

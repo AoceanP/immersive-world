@@ -73,11 +73,15 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 - **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life (all on)
 - **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
-- **Debug** (closed by default): Surface grid (off), Grid size (6 tiles)
+- **Debug** (closed by default): Surface grid (off), Grid size (6 tiles), Show occluders (off)
 
 ## Surface grid
 
 Turn on **Surface grid** to see what the plugin thinks each tile near you is. Every tile gets a coloured outline (green for grass, gold for sand, white for snow and so on), and an info box shows the raw data for the tile under you. If a tile is read wrong, stand on it and type `::surface sand` (or whatever it really is). The plugin answers in chat with a `Sample:` line holding the tile's data. Copying that line into an issue makes it easy to fix.
+
+## Show occluders
+
+If an effect shows through a wall, roof, tree or boat, turn on **Show occluders**. It outlines everything near you that can hide effects: blue when the plugin checks its real shape, orange when it uses one distance for the whole thing (boats and very detailed models). A screenshot with the outlines on, next to the leak, makes it easy to fix.
 
 ## Fair play
 

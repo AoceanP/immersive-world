@@ -620,4 +620,22 @@ public interface ImmersiveWorldConfig extends Config
 	{
 		return DEFAULT_RADIUS;
 	}
+
+	/**
+	 * WHAT: Whether the things that can hide effects are outlined.
+	 * FUNCTION: A switch, off by default.
+	 * WHY: Shows which walls, objects, roofs and ground can hide effects nearby (blue when tested by their real
+	 * shape, orange by one distance), to report effects that show through something.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show them
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "showOccluders", name = "Show occluders",
+		description = "Outlines the walls, objects, roofs and ground that can hide effects near you",
+		section = DEBUG_SECTION, position = 3)
+	default boolean showOccluders()
+	{
+		return false;
+	}
 }

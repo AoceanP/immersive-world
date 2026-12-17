@@ -24,6 +24,8 @@
  */
 package com.immersiveworld;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.Shape;
 import java.util.ArrayList;
@@ -31,8 +33,11 @@ import java.util.List;
 import net.runelite.api.Actor;
 import net.runelite.api.Client;
 import net.runelite.api.Constants;
+import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
+import net.runelite.api.Model;
 import net.runelite.api.Perspective;
+import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
 import net.runelite.api.Tile;
 import net.runelite.api.WallObject;
@@ -47,15 +52,22 @@ import net.runelite.api.gameval.VarbitID;
  * FUNCTION:
  * 1. collect() runs once a frame. Within a little past the scenery's reach of you, it keeps the shape on screen
  *    and the distance from the camera of:
- *    - every wall, game object and floor tile on the floors above yours while the game is drawing them, and
- *      every wall and game object on yours, so roofs and the tops of tall buildings count;
+ *    - every wall, wall decoration, game object and floor tile on the floors above yours while the game is
+ *      drawing them, and every wall, wall decoration and game object on yours, so roofs and the tops of
+ *      tall buildings count;
  *    - every tile of raised ground on your floor (cliffs, mounds, docks and other bridges);
  *    - every wall, object and deck tile on the boats nearby, your own included.
- * 2. hides() says whether a spot in the world is covered: its screen point falls inside a kept shape that is
- *    nearer the camera than the spot by more than its margin (DEPTH_MARGIN for walls and objects, GROUND_MARGIN
- *    for ground and decks).
+ *    On the main map each also keeps where its real shape comes from: the model of a wall, wall decoration or
+ *    object, or the corner heights of a floor tile.
+ * 2. hides() says whether a spot in the world is covered: its screen point falls inside a kept shape, and the
+ *    real surface under that point is nearer the camera than the spot by more than MESH_MARGIN (GROUND_MARGIN
+ *    for floor tiles, whose two triangles can sit a little off the game's smoothed ground height). Boats and huge
+ *    models, which have no real shape here, use one distance for the whole thing and a margin instead
+ *    (DEPTH_MARGIN for walls and objects, GROUND_MARGIN for decks).
+ * 3. paint() outlines what was kept, for the Show occluders debug view.
  * WHY: The overlay paints on top of the finished scene, so without this, snow, dust and footprints show through
- * walls, roofs, cliffs and boats. Comparing how far each is from the camera keeps effects in front visible.
+ * walls, roofs, cliffs and boats. One distance per object let effects leak past tree canopies, pillars, roofs and
+ * walls on a tile's edge; the surface under each point is what the camera really sees.
  * PRE: Client thread, while rendering.
  * POST: Remembers this frame's occluders.
  * RETURN: Not applicable.
@@ -81,11 +93,222 @@ final class Occlusion
 	static final int GROUND_RISE = Ground.TILE_SIZE / 2;
 	/** How many corners out, each way, raised() looks for lower ground. */
 	private static final int GROUND_AROUND = 1;
+	/**
+	 * How much nearer the camera a model's surface must be than a spot to hide it, in local units (a quarter of a
+	 * tile), so a spot lying on a surface isn't hidden by that surface.
+	 */
+	static final double MESH_MARGIN = Ground.TILE_SIZE / 4.0;
+	/**
+	 * Models with more faces than this use the single distance instead, to keep each frame quick: testing one effect
+	 * against a mesh costs about 10 nanoseconds a face.
+	 */
+	static final int MAX_MESH_FACES = 3000;
+	/** The colour the game gives a face it doesn't draw. */
+	static final int HIDDEN_FACE_COLOUR = -2;
+	/** A face's transparency when it can't be seen at all. */
+	private static final int INVISIBLE_FACE = 255;
+	/** Keeps only the low eight bits of a byte, so it reads as 0 to 255. */
+	private static final int BYTE_MASK = 0xFF;
+	/** Where the game puts a vertex it can't project, such as one behind the camera. */
+	static final int OFF_SCREEN = Integer.MIN_VALUE;
+	/** How far outside a triangle a point may be and still count as inside it, so seams between faces don't leak. */
+	private static final double EDGE_SLACK = 1e-6;
+	/** The least distance a vertex is taken to be from the camera, so weighting by it never divides by zero. */
+	private static final double NEAREST_VERTEX = 1;
+	/** A floor tile as a model: its four corners across, in local units from its south-west corner. */
+	private static final float[] TILE_ACROSS_X =
+	{
+		0, Ground.TILE_SIZE, 0, Ground.TILE_SIZE
+	};
+	/** A floor tile as a model: its four corners north, in local units from its south-west corner. */
+	private static final float[] TILE_ACROSS_Y =
+	{
+		0, 0, Ground.TILE_SIZE, Ground.TILE_SIZE
+	};
+	/** A floor tile's two triangles: the first corner of each. */
+	private static final int[] TILE_FIRST =
+	{
+		0, 1
+	};
+	/** A floor tile's two triangles: the second corner of each. */
+	private static final int[] TILE_SECOND =
+	{
+		1, 3
+	};
+	/** A floor tile's two triangles: the third corner of each. */
+	private static final int[] TILE_THIRD =
+	{
+		2, 2
+	};
+	/** How many corners a floor tile has. */
+	private static final int TILE_CORNERS = 4;
+	/** How opaque the Show occluders outlines are, out of 255. */
+	private static final int OUTLINE_ALPHA = 160;
+	/** How far up the alpha sits in a packed colour. */
+	private static final int ALPHA_SHIFT = 24;
+	/** Outline colour for occluders tested by their real shape in the Show occluders view. */
+	private static final Color MESH_OUTLINE = new Color(0x4DD0E1 | OUTLINE_ALPHA << ALPHA_SHIFT, true);
+	/** Outline colour for occluders tested by one distance (boats, huge models). */
+	private static final Color FLAT_OUTLINE = new Color(0xFFB74D | OUTLINE_ALPHA << ALPHA_SHIFT, true);
 
 	/**
-	 * WHAT: One wall, object or tile's screen shape, distance and margin.
-	 * FUNCTION: Holds the shape, its bounding box (a quick first check), its distance from the camera and how much
-	 * nearer than a spot it must be to hide it.
+	 * WHAT: Where to find one occluder's real shape: a model and how it's placed, or a floor tile's corner heights.
+	 * FUNCTION: Holds the renderable (null for a tile), the tile's corner heights (null for a model), and the spot,
+	 * height and turn the game draws it at.
+	 * WHY: Projecting every model each frame would double the work, so the shape is only built when an effect
+	 * falls inside the occluder's outline.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	private static final class Source
+	{
+		final Renderable renderable;
+		final float[] cornerHeights;
+		final int x;
+		final int y;
+		final int z;
+		final int orientation;
+
+		/**
+		 * WHAT: Makes a source.
+		 * FUNCTION: Stores what it's given.
+		 * WHY: Built by keepModel() and keepTile().
+		 * PRE: Exactly one of renderable and cornerHeights isn't null; cornerHeights holds TILE_CORNERS heights.
+		 * POST: Ready to build.
+		 * RETURN: Not applicable.
+		 * THROWS: Nothing.
+		 */
+		Source(Renderable renderable, float[] cornerHeights, int x, int y, int z, int orientation)
+		{
+			this.renderable = renderable;
+			this.cornerHeights = cornerHeights;
+			this.x = x;
+			this.y = y;
+			this.z = z;
+			this.orientation = orientation;
+		}
+	}
+
+	/**
+	 * WHAT: One model's triangles this frame, on screen and in the world.
+	 * FUNCTION: Holds each vertex's screen point and its offset from the camera, and each face's three corners and
+	 * whether it's drawn. covers() says whether a drawn face over a screen point is nearer than a distance.
+	 * WHY: Big things (tree canopies, pillars, roofs, cliffs) and walls on a tile's edge are near the camera in one
+	 * part and far in another, so one distance for the whole thing let effects show through. The real surface
+	 * under the point says closely what is in front.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	static final class Mesh
+	{
+		private final int[] screenX;
+		private final int[] screenY;
+		private final double[] offsetX;
+		private final double[] offsetY;
+		private final double[] offsetZ;
+		private final double[] distance;
+		private final int[] first;
+		private final int[] second;
+		private final int[] third;
+		private final boolean[] drawn;
+		private final int faces;
+
+		/**
+		 * WHAT: Makes a mesh.
+		 * FUNCTION: Stores the arrays and works out each vertex's distance from the camera.
+		 * WHY: Built by Occlusion.build(), and by tests with hand-made triangles.
+		 * PRE: The vertex arrays are the same length; the face arrays and drawn hold at least faces entries; every
+		 * corner index is a vertex; a screen point of OFF_SCREEN means the vertex isn't on screen.
+		 * POST: Ready to test.
+		 * RETURN: Not applicable.
+		 * THROWS: Nothing.
+		 */
+		Mesh(int[] screenX, int[] screenY, double[] offsetX, double[] offsetY, double[] offsetZ, int[] first,
+			int[] second, int[] third, boolean[] drawn, int faces)
+		{
+			this.screenX = screenX;
+			this.screenY = screenY;
+			this.offsetX = offsetX;
+			this.offsetY = offsetY;
+			this.offsetZ = offsetZ;
+			this.first = first;
+			this.second = second;
+			this.third = third;
+			this.drawn = drawn;
+			this.faces = faces;
+			distance = new double[offsetX.length];
+			for (int i = 0; i < distance.length; i++)
+			{
+				distance[i] = Math.max(NEAREST_VERTEX, length(offsetX[i], offsetY[i], offsetZ[i]));
+			}
+		}
+
+		/**
+		 * WHAT: Whether a drawn face over a screen point is nearer the camera than a distance.
+		 * FUNCTION: For each drawn face with all three corners on screen, works out the point's weights in the
+		 * triangle; when it's inside, weights each corner by its weight over its distance (so the far corners of a
+		 * big face count less, approximately as they do on screen), finds the surface point under the screen point
+		 * and returns true as soon as one is nearer than limit.
+		 * WHY: That surface point is what the camera sees there, so anything further away is behind it.
+		 * PRE: limit is a distance in local units.
+		 * POST: Nothing changes.
+		 * RETURN: true when a face in front covers the point
+		 * THROWS: Nothing.
+		 */
+		boolean covers(double pointX, double pointY, double limit)
+		{
+			for (int f = 0; f < faces; f++)
+			{
+				int a = first[f];
+				int b = second[f];
+				int c = third[f];
+				if (!drawn[f] || screenX[a] == OFF_SCREEN || screenX[b] == OFF_SCREEN || screenX[c] == OFF_SCREEN)
+				{
+					continue;
+				}
+				double ax = screenX[a];
+				double ay = screenY[a];
+				double bx = screenX[b];
+				double by = screenY[b];
+				double cx = screenX[c];
+				double cy = screenY[c];
+				double det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+				if (det == 0)
+				{
+					continue;
+				}
+				double wa = ((by - cy) * (pointX - cx) + (cx - bx) * (pointY - cy)) / det;
+				double wb = ((cy - ay) * (pointX - cx) + (ax - cx) * (pointY - cy)) / det;
+				double wc = 1 - wa - wb;
+				if (wa < -EDGE_SLACK || wb < -EDGE_SLACK || wc < -EDGE_SLACK)
+				{
+					continue;
+				}
+				double ia = Math.max(0, wa) / distance[a];
+				double ib = Math.max(0, wb) / distance[b];
+				double ic = Math.max(0, wc) / distance[c];
+				double sum = ia + ib + ic;
+				double x = (ia * offsetX[a] + ib * offsetX[b] + ic * offsetX[c]) / sum;
+				double y = (ia * offsetY[a] + ib * offsetY[b] + ic * offsetY[c]) / sum;
+				double z = (ia * offsetZ[a] + ib * offsetZ[b] + ic * offsetZ[c]) / sum;
+				if (length(x, y, z) < limit)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	/**
+	 * WHAT: One wall, object or tile's screen shape, distance and margin, and where to find its real shape.
+	 * FUNCTION: Holds the shape, its bounding box (a quick first check), its distance from the camera, how much
+	 * nearer than a spot it must be to hide it, and its source; the mesh is built from the source the first time
+	 * it's needed this frame.
 	 * WHY: Shapes are worked out once a frame and tested against many effects.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -98,33 +321,47 @@ final class Occlusion
 		final Rectangle box;
 		final double depth;
 		final double margin;
+		final Source source;
+		Mesh mesh;
+		boolean built;
 
 		/**
 		 * WHAT: Makes an occluder.
-		 * FUNCTION: Stores the shape, its bounds, the depth and the margin.
+		 * FUNCTION: Stores the shape, its bounds, the depth, the margin and the source.
 		 * WHY: Built by keep().
-		 * PRE: shape isn't null.
+		 * PRE: shape isn't null; source is null when only the depth should be used.
 		 * POST: Ready to test.
 		 * RETURN: Not applicable.
 		 * THROWS: Nothing.
 		 */
-		Occluder(Shape shape, double depth, double margin)
+		Occluder(Shape shape, double depth, double margin, Source source)
 		{
 			this.shape = shape;
 			this.box = shape.getBounds();
 			this.depth = depth;
 			this.margin = margin;
+			this.source = source;
 		}
 	}
 
 	private final Client client;
 	/** This frame's occluders. */
 	private final List<Occluder> occluders = new ArrayList<>();
-	/** The camera's position this frame, in local units. */
+	/** The camera's position this frame, in local units; z is its height, smaller is higher. */
 	private double cameraX;
 	private double cameraY;
+	private double cameraZ;
 	/** The canvas this frame; a shape that misses it can't hide anything that is drawn. */
 	private final Rectangle canvas = new Rectangle();
+	/** The view and floor this frame, for the ground height under an effect. */
+	private WorldView view;
+	private int plane;
+	/**
+	 * This frame's corner heights, [floor][x][y] by scene tile, for raised ground and floor tiles' real shape; null
+	 * when there are none. They come from the view: the scene's own array is the extended one, 40 tiles bigger on
+	 * every side.
+	 */
+	private int[][][] heights;
 
 	/**
 	 * WHAT: Makes the occlusion check.
@@ -157,8 +394,12 @@ final class Occlusion
 		occluders.clear();
 		cameraX = client.getCameraX();
 		cameraY = client.getCameraY();
+		cameraZ = client.getCameraZ();
 		canvas.setBounds(0, 0, client.getCanvasWidth(), client.getCanvasHeight());
+		this.view = view;
+		this.plane = plane;
 		Scene scene = view.getScene();
+		heights = view.getTileHeights();
 		Tile[][][] tiles = scene == null ? null : scene.getTiles();
 		if (tiles == null || plane < 0 || plane >= tiles.length)
 		{
@@ -244,11 +485,13 @@ final class Occlusion
 	}
 
 	/**
-	 * WHAT: Keeps one tile's wall and game objects.
-	 * FUNCTION: Adds the wall's two shapes and each game object's shape, skipping people standing there, objects
-	 * with no location and objects that don't start on this tile (so a big object is kept once); keep() drops
-	 * shapes off the canvas. On a boat, distances are measured from where the boat puts them on the main map.
-	 * WHY: Walls, buildings and boats are what effects show through.
+	 * WHAT: Keeps one tile's wall, wall decoration and game objects.
+	 * FUNCTION: Adds the wall's two shapes, the decoration's two shapes and each game object's shape, skipping
+	 * people standing there, objects with no location and objects that don't start on this tile (so a big object
+	 * is kept once); keep() drops shapes off the canvas. On the main map each keeps its model, placed as the game
+	 * draws it (walls and decorations unturned, decorations moved by their offsets, objects turned by their model
+	 * orientation). On a boat, distances are measured from where the boat puts them on the main map.
+	 * WHY: Walls, banners, buildings and boats are what effects show through.
 	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map.
 	 * POST: Occluders may be added.
 	 * RETURN: Nothing.
@@ -260,8 +503,21 @@ final class Occlusion
 		if (wall != null && wall.getLocalLocation() != null)
 		{
 			double depth = depthOf(wall.getLocalLocation(), boat);
-			keep(wall.getConvexHull(), depth, DEPTH_MARGIN);
-			keep(wall.getConvexHull2(), depth, DEPTH_MARGIN);
+			keepModel(wall.getConvexHull(), depth, boat, wall.getRenderable1(), wall.getX(), wall.getY(),
+				wall.getZ(), 0);
+			keepModel(wall.getConvexHull2(), depth, boat, wall.getRenderable2(), wall.getX(), wall.getY(),
+				wall.getZ(), 0);
+		}
+		DecorativeObject decoration = tile.getDecorativeObject();
+		if (decoration != null && decoration.getLocalLocation() != null)
+		{
+			double depth = depthOf(decoration.getLocalLocation(), boat);
+			keepModel(decoration.getConvexHull(), depth, boat, decoration.getRenderable(),
+				decoration.getX() + decoration.getXOffset(), decoration.getY() + decoration.getYOffset(),
+				decoration.getZ(), 0);
+			keepModel(decoration.getConvexHull2(), depth, boat, decoration.getRenderable2(),
+				decoration.getX() + decoration.getXOffset2(), decoration.getY() + decoration.getYOffset2(),
+				decoration.getZ(), 0);
 		}
 		GameObject[] objects = tile.getGameObjects();
 		if (objects == null)
@@ -273,9 +529,27 @@ final class Occlusion
 			if (object != null && object.getLocalLocation() != null && !(object.getRenderable() instanceof Actor)
 				&& tile.getSceneLocation().equals(object.getSceneMinLocation()))
 			{
-				keep(object.getConvexHull(), depthOf(object.getLocalLocation(), boat), DEPTH_MARGIN);
+				keepModel(object.getConvexHull(), depthOf(object.getLocalLocation(), boat), boat,
+					object.getRenderable(), object.getX(), object.getY(), object.getZ(), object.getModelOrientation());
 			}
 		}
+	}
+
+	/**
+	 * WHAT: Keeps one wall, decoration or object, with its model on the main map.
+	 * FUNCTION: On the main map, keeps the shape with a Source for the renderable at (x, y), height z and turned by
+	 * orientation; on a boat, or with no renderable, keeps the shape with the depth alone.
+	 * WHY: The boat's own world view moves its models, so their real shape can't be placed on the main map here.
+	 * PRE: Client thread, while rendering; boat is null for the main map.
+	 * POST: An occluder may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void keepModel(Shape shape, double depth, WorldEntity boat, Renderable renderable, int x, int y, int z,
+		int orientation)
+	{
+		Source source = boat == null && renderable != null ? new Source(renderable, null, x, y, z, orientation) : null;
+		keep(shape, depth, DEPTH_MARGIN, source);
 	}
 
 	/**
@@ -290,7 +564,6 @@ final class Occlusion
 	 */
 	private void collectGround(WorldView view, Scene scene, int plane, int sceneX, int sceneY, int radius)
 	{
-		int[][][] heights = scene.getTileHeights();
 		byte[][][] settings = view.getTileSettings();
 		Tile[][] level = scene.getTiles()[plane];
 		if (heights == null || plane >= heights.length)
@@ -442,20 +715,53 @@ final class Occlusion
 
 	/**
 	 * WHAT: Keeps one tile's floor as ground.
-	 * FUNCTION: Projects the tile's outline at its own height and keeps it with GROUND_MARGIN.
-	 * WHY: Shared by raised ground and boat decks.
+	 * FUNCTION: Projects the tile's outline at its own height and keeps it with GROUND_MARGIN; on the main map it
+	 * also keeps the tile's four corner heights, so its real slope is tested.
+	 * WHY: Shared by upper floors, raised ground and boat decks.
 	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map.
 	 * POST: An occluder may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void keepTile(Tile tile, int plane, WorldEntity boat)
+	private void keepTile(Tile tile, int floor, WorldEntity boat)
 	{
 		LocalPoint at = tile.getLocalLocation();
-		if (at != null)
+		if (at == null)
 		{
-			keep(Perspective.getCanvasTileAreaPoly(client, at, 1, 1, plane, 0), depthOf(at, boat), GROUND_MARGIN);
+			return;
 		}
+		int x = tile.getSceneLocation().getX();
+		int y = tile.getSceneLocation().getY();
+		float[] corners = boat == null ? tileCorners(heights, view.getTileSettings(), floor, x, y) : null;
+		Source source = corners == null ? null
+			: new Source(null, corners, x * Ground.TILE_SIZE, y * Ground.TILE_SIZE, 0, 0);
+		keep(Perspective.getCanvasTileAreaPoly(client, at, 1, 1, floor, 0), depthOf(at, boat), GROUND_MARGIN,
+			source);
+	}
+
+	/**
+	 * WHAT: A floor tile's four corner heights, as the game draws its surface.
+	 * FUNCTION: Reads the corners from the floor above when the tile is in a bridge column (as the game draws a
+	 * bridge's deck), otherwise from floor itself, in the order south-west, south-east, north-west, north-east.
+	 * WHY: The mesh must sit where the tile is on screen, decks included.
+	 * PRE: None; heights and settings may be null; (x, y) is a scene tile.
+	 * POST: Nothing changes.
+	 * RETURN: the four heights, or null when there are no heights or the tile's corners are outside them
+	 * THROWS: Nothing.
+	 */
+	static float[] tileCorners(int[][][] heights, byte[][][] settings, int floor, int x, int y)
+	{
+		int surface = floor < Constants.MAX_Z - 1 && isBridge(settings, x, y) ? floor + 1 : floor;
+		if (heights == null || x < 0 || y < 0 || surface >= heights.length || x + 1 >= heights[surface].length
+			|| y + 1 >= heights[surface][x + 1].length)
+		{
+			return null;
+		}
+		int[][] level = heights[surface];
+		return new float[]
+		{
+			level[x][y], level[x + 1][y], level[x][y + 1], level[x + 1][y + 1]
+		};
 	}
 
 	/**
@@ -463,17 +769,119 @@ final class Occlusion
 	 * FUNCTION: Adds an Occluder unless the shape is null or misses the canvas.
 	 * WHY: Shapes are null for things behind the camera or without a model, and a shape off the canvas can't
 	 * cover anything drawn; dropping it keeps hides() quick.
-	 * PRE: None.
+	 * PRE: source is null when only the depth should be used.
 	 * POST: An occluder may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void keep(Shape shape, double depth, double margin)
+	private void keep(Shape shape, double depth, double margin, Source source)
 	{
 		if (shape != null && shape.intersects(canvas))
 		{
-			occluders.add(new Occluder(shape, depth, margin));
+			occluders.add(new Occluder(shape, depth, margin, source));
 		}
+	}
+
+	/**
+	 * WHAT: An occluder's mesh, built the first time it's asked for this frame.
+	 * FUNCTION: Builds it from the source once, remembering a failure as null.
+	 * WHY: Most occluders never have an effect inside their outline, so most are never built.
+	 * PRE: Client thread, while rendering, after collect() this frame.
+	 * POST: The occluder remembers its mesh.
+	 * RETURN: the mesh, or null when only the depth can be used
+	 * THROWS: Nothing.
+	 */
+	private Mesh meshOf(Occluder occluder)
+	{
+		if (!occluder.built)
+		{
+			occluder.built = true;
+			occluder.mesh = occluder.source == null ? null : build(occluder.source);
+		}
+		return occluder.mesh;
+	}
+
+	/**
+	 * WHAT: Builds a mesh from a model or a floor tile.
+	 * FUNCTION:
+	 * 1. Takes the model's vertices and faces (its Y is height, so it's passed as the third axis), or the tile's
+	 *    four corners and two triangles. A model with more than MAX_MESH_FACES faces gives up.
+	 * 2. Projects the vertices with Perspective.modelToCanvas(), as the game draws them.
+	 * 3. Turns and moves each vertex the same way and keeps its offset from the camera.
+	 * 4. Marks each face drawn unless the game hides it or it's fully see-through.
+	 * WHY: The same steps the game uses keep the mesh exactly on top of what's on screen.
+	 * PRE: Client thread, while rendering, after collect() this frame, which set the view.
+	 * POST: Nothing changes.
+	 * RETURN: the mesh, or null when there's no view, no model or the model is too big
+	 * THROWS: Nothing.
+	 */
+	private Mesh build(Source source)
+	{
+		float[] acrossX;
+		float[] acrossY;
+		float[] up;
+		int count;
+		int faces;
+		int[] first;
+		int[] second;
+		int[] third;
+		int[] colours = null;
+		byte[] transparency = null;
+		if (view == null)
+		{
+			return null;
+		}
+		if (source.renderable == null)
+		{
+			acrossX = TILE_ACROSS_X;
+			acrossY = TILE_ACROSS_Y;
+			up = source.cornerHeights;
+			count = TILE_CORNERS;
+			faces = TILE_FIRST.length;
+			first = TILE_FIRST;
+			second = TILE_SECOND;
+			third = TILE_THIRD;
+		}
+		else
+		{
+			Model model = source.renderable instanceof Model ? (Model) source.renderable : source.renderable.getModel();
+			if (model == null || model.getFaceCount() > MAX_MESH_FACES)
+			{
+				return null;
+			}
+			acrossX = model.getVerticesX();
+			acrossY = model.getVerticesZ();
+			up = model.getVerticesY();
+			count = model.getVerticesCount();
+			faces = model.getFaceCount();
+			first = model.getFaceIndices1();
+			second = model.getFaceIndices2();
+			third = model.getFaceIndices3();
+			colours = model.getFaceColors3();
+			transparency = model.getFaceTransparencies();
+		}
+		int[] screenX = new int[count];
+		int[] screenY = new int[count];
+		Perspective.modelToCanvas(client, view, count, source.x, source.y, source.z, source.orientation, acrossX,
+			acrossY, up, screenX, screenY);
+		double sin = Perspective.SINEF[source.orientation];
+		double cos = Perspective.COSINEF[source.orientation];
+		double[] offsetX = new double[count];
+		double[] offsetY = new double[count];
+		double[] offsetZ = new double[count];
+		for (int i = 0; i < count; i++)
+		{
+			offsetX[i] = acrossX[i] * cos + acrossY[i] * sin + source.x - cameraX;
+			offsetY[i] = acrossY[i] * cos - acrossX[i] * sin + source.y - cameraY;
+			offsetZ[i] = up[i] + source.z - cameraZ;
+		}
+		boolean[] drawn = new boolean[faces];
+		for (int f = 0; f < faces; f++)
+		{
+			drawn[f] = (colours == null || colours[f] != HIDDEN_FACE_COLOUR)
+				&& (transparency == null || (transparency[f] & BYTE_MASK) != INVISIBLE_FACE);
+		}
+		return new Mesh(screenX, screenY, offsetX, offsetY, offsetZ, first, second, third, drawn, faces);
 	}
 
 	/**
@@ -515,10 +923,9 @@ final class Occlusion
 	}
 
 	/**
-	 * WHAT: Whether an effect at (x, y), drawn at a screen point, is behind a wall, object or raised ground.
-	 * FUNCTION: Looks for an occluder whose box and shape hold the screen point and which is nearer the camera
-	 * by more than its margin.
-	 * WHY: Effects behind walls, roofs, cliffs and boats shouldn't show through them.
+	 * WHAT: Whether an effect on the ground at (x, y), drawn at a screen point, is behind something.
+	 * FUNCTION: hides() with no height.
+	 * WHY: Marks, splashes and ground glows lie on the ground.
 	 * PRE: Called after collect() this frame. (x, y) are local units; (screenX, screenY) is where it's drawn.
 	 * POST: Nothing changes.
 	 * RETURN: true when it's hidden
@@ -526,16 +933,103 @@ final class Occlusion
 	 */
 	boolean hides(double x, double y, double screenX, double screenY)
 	{
-		double depth = depthOf(x, y);
+		return hides(x, y, 0, screenX, screenY);
+	}
+
+	/**
+	 * WHAT: Whether an effect at (x, y), z above the ground and drawn at a screen point, is behind a wall, object,
+	 * roof, raised ground or boat.
+	 * FUNCTION: For each occluder whose box and shape hold the screen point: when it has a mesh, it hides the
+	 * effect if a drawn face over the point is nearer the camera than the effect by more than its margin (MESH_MARGIN
+	 * for models, GROUND_MARGIN for floor tiles); without one, if the occluder is nearer by more than its margin. The
+	 * effect's own distance is worked out once, the first time it's needed.
+	 * WHY: Effects behind walls, roofs, cliffs and boats shouldn't show through them, and effects in front of big
+	 * things (beside a pillar, under a canopy's edge) shouldn't vanish.
+	 * PRE: Called after collect() this frame. (x, y) are local units, z is local units above the ground;
+	 * (screenX, screenY) is where it's drawn.
+	 * POST: Occluders under the point may build their meshes.
+	 * RETURN: true when it's hidden
+	 * THROWS: Nothing.
+	 */
+	boolean hides(double x, double y, double z, double screenX, double screenY)
+	{
+		double flat = depthOf(x, y);
+		double away = -1;
 		for (Occluder occluder : occluders)
 		{
-			if (isBehind(depth, occluder.depth, occluder.margin) && occluder.box.contains(screenX, screenY)
-				&& occluder.shape.contains(screenX, screenY))
+			if (!occluder.box.contains(screenX, screenY) || !occluder.shape.contains(screenX, screenY))
+			{
+				continue;
+			}
+			Mesh mesh = meshOf(occluder);
+			if (mesh == null)
+			{
+				if (isBehind(flat, occluder.depth, occluder.margin))
+				{
+					return true;
+				}
+				continue;
+			}
+			if (away < 0)
+			{
+				away = distanceOf(x, y, z);
+			}
+			double meshMargin = occluder.source.cornerHeights == null ? MESH_MARGIN : GROUND_MARGIN;
+			if (mesh.covers(screenX, screenY, away - meshMargin))
 			{
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * WHAT: How far a spot is from the camera, through the air.
+	 * FUNCTION: Takes the ground height under (x, y) on this frame's floor, raises it by z, and measures from the
+	 * camera in all three directions.
+	 * WHY: Meshes are compared by their true distance, so an effect's height counts too.
+	 * PRE: Called after collect() this frame; (x, y) and z are local units.
+	 * POST: Nothing changes.
+	 * RETURN: the distance in local units
+	 * THROWS: Nothing.
+	 */
+	private double distanceOf(double x, double y, double z)
+	{
+		double ground = view == null ? 0
+			: Perspective.getTileHeight(client, new LocalPoint((int) x, (int) y, view), plane);
+		return length(x - cameraX, y - cameraY, ground - z - cameraZ);
+	}
+
+	/**
+	 * WHAT: The length of a 3D offset.
+	 * FUNCTION: The square root of the sum of the squares.
+	 * WHY: Shared by meshes and spots.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the length
+	 * THROWS: Nothing.
+	 */
+	static double length(double x, double y, double z)
+	{
+		return Math.sqrt(x * x + y * y + z * z);
+	}
+
+	/**
+	 * WHAT: Outlines this frame's occluders, for the Show occluders debug view.
+	 * FUNCTION: Draws each shape: MESH_OUTLINE when it's tested by its real shape, FLAT_OUTLINE when by one distance.
+	 * WHY: Lets a player (or a bug report) see which things can hide effects and how they're tested.
+	 * PRE: Client thread, while rendering, after collect() this frame.
+	 * POST: The outlines are drawn; every occluder's mesh is built; g's colour is changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void paint(Graphics2D g)
+	{
+		for (Occluder occluder : occluders)
+		{
+			g.setColor(meshOf(occluder) == null ? FLAT_OUTLINE : MESH_OUTLINE);
+			g.draw(occluder.shape);
+		}
 	}
 
 	/**
@@ -578,5 +1072,6 @@ final class Occlusion
 	void clear()
 	{
 		occluders.clear();
+		heights = null;
 	}
 }

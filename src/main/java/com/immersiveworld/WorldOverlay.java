@@ -566,7 +566,8 @@ class WorldOverlay extends Overlay
 	 * 2. Plays footsteps, then spawns ambience, breath, caves and scenery around you (around your boat when sailing).
 	 * 3. Moves particles and ages marks.
 	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach,
-	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped.
+	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped. With Show
+	 *    occluders on, outlines what was gathered on top.
 	 * The Particle quality sets the particle limit and how much is drawn.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
@@ -626,7 +627,8 @@ class WorldOverlay extends Overlay
 		});
 		guardedDraw(g, () -> particles.update(dt));
 		guardedDraw(g, () -> marks.update(dt));
-		if (particles.getLive().isEmpty() && marks.getLive().isEmpty())
+		boolean outlines = config.showOccluders();
+		if (!outlines && particles.getLive().isEmpty() && marks.getLive().isEmpty())
 		{
 			return null;
 		}
@@ -644,6 +646,10 @@ class WorldOverlay extends Overlay
 		for (Particles.Particle p : particles.getLive())
 		{
 			guardedDraw(g, () -> drawParticle(g, p));
+		}
+		if (outlines)
+		{
+			guardedDraw(g, () -> occlusion.paint(g));
 		}
 		return null;
 	}
@@ -906,7 +912,7 @@ class WorldOverlay extends Overlay
 	private void drawParticle(Graphics2D g, Particles.Particle p)
 	{
 		Point at = project(p.x, p.y, p.z);
-		if (at == null || occlusion.hides(p.x, p.y, at.getX(), at.getY()))
+		if (at == null || occlusion.hides(p.x, p.y, p.z, at.getX(), at.getY()))
 		{
 			return;
 		}
