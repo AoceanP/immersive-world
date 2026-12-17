@@ -36,7 +36,7 @@ import net.runelite.client.config.Units;
  * FUNCTION: The sections (each a @ConfigSection) group them:
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
  * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath and indoor dust;
- * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp life and cave life;
+ * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp and cave life, haunted dead trees;
  * 4. Look: particle density, range and quality, and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
  * WHY: Every effect can be turned off on its own, so players keep only what they like.
@@ -508,6 +508,24 @@ public interface ImmersiveWorldConfig extends Config
 			+ " dust in torch light",
 		section = LIVING_SECTION, position = 6)
 	default boolean caveLife()
+	{
+		return true;
+	}
+
+	/**
+	 * WHAT: Whether dead trees are haunted.
+	 * FUNCTION: On by default. Pale will-o'-wisps wander round dead and bare trees, a few dry grey leaves fall and
+	 * cold mist hugs the ground at their roots. Bare trees the game names just "Tree", such as the Wilderness's, are
+	 * found by their shape and no longer drop green leaves.
+	 * WHY: Dead trees did nothing, or shed green leaves, which looked wrong in the Wilderness.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show it
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "deadTrees", name = "Haunted dead trees",
+		description = "Will-o'-wisps, dry leaves and cold mist at dead trees", section = LIVING_SECTION, position = 7)
+	default boolean deadTrees()
 	{
 		return true;
 	}

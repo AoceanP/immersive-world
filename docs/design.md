@@ -20,7 +20,8 @@ the game already draws and paints effects over the scene. It never changes the s
 | Falling ash | 8 or more lava tiles nearby | Grey ash drifts down |
 | Cold breath | Snowfall conditions | Every few seconds, puffs from your mouth in the way you face |
 | Indoor dust | 45% or more of nearby tiles are wood or unknown floor, and roofed tiles within 6 | Tiny pale specks hang over the roofed tiles |
-| Falling leaves | Trees within 10 tiles | Leaves shaped and coloured per tree (lobed maple, thin willow, yew needles) tumble, sway and flip to a paler underside, then lie on the ground for 3 seconds; dead trees, stumps and patches skipped |
+| Falling leaves | Trees within 10 tiles | Leaves shaped and coloured per tree (lobed maple, thin willow, yew needles) tumble, sway and flip to a paler underside, then lie on the ground for 3 seconds; stumps and patches skipped |
+| Haunted dead trees (1.7.0) | Dead trees within 10 tiles, and bare trees named "Tree" | Will-o'-wisps (pale green or blue, pulsing and bobbing) wander round the trunk, dry grey leaves fall, cold mist hugs the roots |
 | Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
 | Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
 | Butterflies | 55% or more grass | Wanderers that snake about and flap |
@@ -44,11 +45,11 @@ frame, so every quality uses it.
 ## Lens and range (1.3.0; fish 1.5.0 and 1.6.0)
 
 At every quality, things tuned in pixels (flakes, sparks, grains, leaves, butterflies, fireflies, motes, glints, bats,
-drips, spores, fish, swimmers, rises and their shadows) are scaled by how many pixels a local unit covers where they
+drips, spores, fish, swimmers, rises, will-o'-wisps and their shadows) are scaled by how many pixels a local unit covers where they
 are. The overlay projects a second point one tile to the side, along the camera's turn so it only moves across the
 screen, through the game's own projection, so the measure follows the zoom, the distance and GPU or CPU drawing alike.
 0.35 pixels per unit draws them as tuned; the scale is kept between 0.6 and 1.8. Puffs are already sized in local units,
-and wisps are drawn between two projected points, so they're left alone.
+and sand wisps are drawn between two projected points, so they're left alone.
 
 **Particle range** (50% to 200%, key `particleRange`) scales the ambience survey (7 tiles), the spawn square (6
 tiles), the scenery survey (10 tiles) and, by the area, every rate cap, the scenery spot cap and the per-frame cap, so
@@ -145,6 +146,18 @@ into a tree, fire, fountain or fungus, remembering the answer per name. It keeps
 with a height taken from the model. Each frame it spawns leaves, smoke, sparks, mist and droplets (and,
 underground, spores and torch dust) from random spots, at a rate per spot with a cap.
 
+Dead trees (1.7.0): "Dead tree" and "Dying tree" are dead trees by name. The game also calls many bare trees just
+"Tree" (the Wilderness's, Morytania's), so a plain "Tree" is checked once per object id against its model. Read
+from the game's own models, every living "Tree" has a textured canopy or green faces, and every bare one is brown
+or grey bark with no texture. So a tree is alive when at least 3% of the faces it draws are textured or have a hue
+of 9 or more (yellow, green and on round) at saturation 2 or more. A bare tree with 15% or more light grey faces is
+snowy and gives off nothing; any other bare tree is haunted. A "Dead tree" under snow is skipped the same way. The
+game keeps a model's unlit colours only while a GPU plugin asks for them, so without one the lit colours are read:
+lighting keeps hue and saturation, so leaves are still found, but snow isn't looked for. A model with no colours yet
+counts as alive and is read again next survey. Each dead tree gives off about 0.3 will-o'-wisps, 0.15
+dry leaves and 0.4 grave mist puffs a second (capped at 3, 2 and 4). A wisp wanders like a firefly for 5 to 8
+seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
+
 ## How a step becomes an effect
 
 - `Walker` turns positions into steps by distance walked, alternating feet, with a smoothed speed for running and
@@ -185,7 +198,7 @@ underground, spores and torch dust) from random spots, at a rate per spot with a
 | `Footsteps.java` | Walkers for you and others; plays steps and shore ripples. |
 | `Caves.java` | Knows whether you're underground; spawns drips, bats, fish and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
-| `Scenery.java` | Finds trees, fires, fountains and fungus near you by name; spawns leaves, smoke, sparks, mist, spores and torch dust. |
+| `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name (bare "Tree"s by shape); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
 | `Occlusion.java` | Screen shapes each frame of walls, decorations and objects (your floor and the drawn floors above), raised ground, docks and boats; tests effects against their real model or tile surface (one distance for boats); outlines them for Show occluders. |

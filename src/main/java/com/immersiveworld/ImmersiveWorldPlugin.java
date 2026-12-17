@@ -229,9 +229,9 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * WHAT: Surveys the ground and scenery around you, and logs new floors when debugging.
 	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing) and passes the Particle range, kept within its
 	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
-	 * ground around it and Scenery.refresh() finds the trees, fires, fountains and fungus. Caves learns whether your
-	 * world spot is underground and, while you are, keeps the pools for fish. With the debug grid on, the tile under
-	 * you is logged once per new floor mix.
+	 * ground around it and Scenery.refresh() finds the trees, dead trees, fires, fountains and fungus. Caves learns
+	 * whether your world spot is underground and, while you are, keeps the pools for fish. With the debug grid on, the
+	 * tile under you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
 	 * POST: The ambience and scenery surveys are fresh, and so is the pool survey while Cave life is on underground.

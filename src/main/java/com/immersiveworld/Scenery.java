@@ -44,11 +44,12 @@ import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 
 /**
- * WHAT: The living scenery around you: leaves falling from trees, smoke and sparks from fires, mist at fountains,
- * and underground, spores from fungus and dust in torch light.
+ * WHAT: The living scenery around you: leaves falling from trees, will-o'-wisps and grave mist at dead trees, smoke
+ * and sparks from fires, mist at fountains, and underground, spores from fungus and dust in torch light.
  * FUNCTION:
  * 1. refresh() looks at the objects within radius() once a game tick, names each one with sourceOf(), and
- *    keeps the trees, fires, fountains and fungus as Spots with their centre and top.
+ *    keeps the trees, dead trees, fires, fountains and fungus as Spots with their centre and top. A tree named
+ *    just "Tree" is checked by shapeOf(), since the game gives that name to bare trees too.
  * 2. spawn() runs every frame and adds particles at each source's rate, from a random spot of that source.
  * WHY: The ground makes the world answer your steps; the scenery makes it move on its own. Reading the objects the
  * game already draws means every tree and torch in the game joins in, with no list of places.
@@ -76,6 +77,10 @@ class Scenery
 	private static final List<String> BARE_TREES = List.of("oak", "willow", "maple", "yew", "teak", "mahogany");
 	/** Words that name a fungus. */
 	private static final List<String> FUNGUS_WORDS = List.of("fungus", "fungi", "mushroom", "toadstool");
+	/** Names of trees that are dead whatever their model, checked before the skip words. */
+	private static final List<String> DEAD_TREE_NAMES = List.of("dead tree", "dying tree");
+	/** The one name the game gives to living and bare trees alike, so its model decides. */
+	private static final String PLAIN_TREE = "tree";
 
 	// Falling leaves.
 	/** Leaves per second for each tree nearby, and the most per second in all. */
@@ -110,6 +115,74 @@ class Scenery
 	static final int WILLOW_DARK = 0x8CAE48;
 	static final int YEW_LIGHT = 0x587F3A;
 	static final int MAGIC_PALE = 0xC6ECF4;
+
+	// Dead trees: their shape, will-o'-wisps, dry leaves and grave mist.
+	/** Where a colour's hue, saturation and lightness sit in the game's 16-bit HSL, and how wide each is. */
+	private static final int HUE_SHIFT = 10;
+	private static final int SATURATION_SHIFT = 7;
+	private static final int HUE_MASK = 63;
+	private static final int SATURATION_MASK = 7;
+	private static final int LIGHTNESS_MASK = 127;
+	/** A face the game doesn't draw: its third colour is this, or its transparency is INVISIBLE_FACE. */
+	private static final int HIDDEN_FACE_COLOUR = -2;
+	private static final int INVISIBLE_FACE = 255;
+	/** Turns a signed byte into 0 to 255. */
+	private static final int BYTE_MASK = 0xFF;
+	/** A face with no texture has this texture id. */
+	private static final int NO_TEXTURE = -1;
+	/** The lowest hue that reads as a leaf (yellow, green and on round); below it is brown bark. */
+	static final int LEAF_HUE = 9;
+	/** The least saturation a leaf has; greyer faces are bark, ash or snow. */
+	static final int LEAF_SATURATION = 2;
+	/** The part of a tree's faces that must be leaves (a leaf texture, or a leaf hue) for it to count as alive. */
+	static final double LEAFY_SHARE = 0.03;
+	/** A grey face this light is snow, and a bare tree with this part of its faces snowy is left alone. */
+	static final int SNOW_LIGHTNESS = 80;
+	static final double SNOW_SHARE = 0.15;
+	/** Will-o'-wisps per second for each dead tree nearby, and the most per second in all. */
+	static final double GHOSTLIGHTS_PER_TREE = 0.3;
+	static final double GHOSTLIGHT_MAX_RATE = 3;
+	/** Wisps start between these parts of the tree's height. */
+	static final double GHOSTLIGHT_LOW = 0.2;
+	static final double GHOSTLIGHT_HIGH = 0.7;
+	/** How far from the trunk a wisp may start, either way on each axis, in local units. */
+	static final double GHOSTLIGHT_REACH = 90;
+	/** Wisp speed range, in local units per second. */
+	static final double GHOSTLIGHT_SLOW = 8;
+	static final double GHOSTLIGHT_FAST = 18;
+	/** Wisp life range, in seconds. */
+	static final double GHOSTLIGHT_SHORT = 5;
+	static final double GHOSTLIGHT_LONG = 8;
+	/** Wisp core radius, in pixels; its glow is a few times bigger. */
+	static final float GHOSTLIGHT_SIZE = 2.2f;
+	/** Wisp colours: a pale ghostly green and a cold blue-white. */
+	static final int GHOST_GREEN = 0x9FF5D8;
+	static final int GHOST_BLUE = 0xC4D4FF;
+	/** The share of wisps in green. */
+	static final double GHOST_MIX = 0.6;
+	/** Dry leaves per second for each dead tree nearby, and the most per second in all. */
+	static final double DRY_LEAVES_PER_TREE = 0.15;
+	static final double DRY_LEAF_MAX_RATE = 2;
+	/** Dry leaf colours: a withered brown and an ashen grey. */
+	static final int DRY_LEAF = 0x8A7B66;
+	static final int ASH_LEAF = 0x6F6B64;
+	/** Grave mist puffs per second for each dead tree nearby, and the most per second in all. */
+	static final double GRAVE_MIST_PER_TREE = 0.4;
+	static final double GRAVE_MIST_MAX_RATE = 4;
+	/** How far from the trunk grave mist may start, either way on each axis, in local units. */
+	static final double GRAVE_MIST_REACH = 100;
+	/** Grave mist starts between these heights, in local units, hugging the ground. */
+	static final double GRAVE_MIST_LOW = 5;
+	static final double GRAVE_MIST_HIGH = 25;
+	/** Grave mist rise speed range, in local units per second. */
+	static final double GRAVE_MIST_RISE_LOW = 2;
+	static final double GRAVE_MIST_RISE_HIGH = 6;
+	/** Grave mist life range, in seconds. */
+	static final double GRAVE_MIST_SHORT = 3;
+	static final double GRAVE_MIST_LONG = 5;
+	/** Grave mist puff radius, in local units, and colour: a cold blue-grey. */
+	static final float GRAVE_MIST_SIZE = 45f;
+	static final int GRAVE_MIST_COLOUR = 0x9AA6A8;
 
 	// Fire smoke and sparks.
 	/** Smoke puffs and sparks per second for each fire nearby, and the most per second in all. */
@@ -206,8 +279,8 @@ class Scenery
 
 	/**
 	 * WHAT: What a scenery object gives off.
-	 * FUNCTION: TREE drops leaves, FIRE smokes and sparks (and lights dust underground), FOUNTAIN mists, FUNGUS gives
-	 * off spores underground; NONE does nothing.
+	 * FUNCTION: TREE drops leaves, DEAD_TREE gives off will-o'-wisps, dry leaves and grave mist, FIRE smokes and
+	 * sparks (and lights dust underground), FOUNTAIN mists, FUNGUS gives off spores underground; NONE does nothing.
 	 * WHY: Names one job per object, so spawn() just reads the list for each.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -216,7 +289,7 @@ class Scenery
 	 */
 	enum Source
 	{
-		TREE, FIRE, FOUNTAIN, FUNGUS, NONE
+		TREE, DEAD_TREE, FIRE, FOUNTAIN, FUNGUS, NONE
 	}
 
 	/**
@@ -262,8 +335,11 @@ class Scenery
 	private final Client client;
 	// What each object name gives off, so the words are only matched once per name.
 	private final Map<String, Source> sources = new HashMap<>();
+	// What each plain "Tree" object's model says it is, so each shape is only read once.
+	private final Map<Integer, Source> shapes = new HashMap<>();
 	// The last survey, one list per source.
 	private final List<Spot> trees = new ArrayList<>();
+	private final List<Spot> deadTrees = new ArrayList<>();
 	private final List<Spot> fires = new ArrayList<>();
 	private final List<Spot> fountains = new ArrayList<>();
 	private final List<Spot> fungi = new ArrayList<>();
@@ -277,6 +353,9 @@ class Scenery
 	private double dropletDue;
 	private double sporeDue;
 	private double torchDustDue;
+	private double ghostlightDue;
+	private double dryLeafDue;
+	private double graveMistDue;
 
 	/**
 	 * WHAT: Makes the scenery reader with no survey yet.
@@ -305,6 +384,8 @@ class Scenery
 	static final class Switches
 	{
 		boolean leaves;
+		/** Will-o'-wisps, dry leaves and grave mist at dead trees. */
+		boolean deadTrees;
 		boolean smoke;
 		boolean mist;
 		/** Spores from fungus; the overlay sets it only underground with Cave life on. */
@@ -316,11 +397,12 @@ class Scenery
 	/**
 	 * WHAT: What an object with this name gives off.
 	 * FUNCTION: Lower-cases the name, then checks in order:
-	 * 1. names with "dead", "dying", "stump", "patch", "fallen", "burnt", "unlit", "altar" or "wood" are NONE;
-	 * 2. "fountain" or "waterfall" is a FOUNTAIN;
-	 * 3. "fire", "torch" or "brazier" is a FIRE;
-	 * 4. "fungus", "fungi", "mushroom" or "toadstool" is FUNGUS;
-	 * 5. "tree", anything ending in " tree", or a bare oak, willow, maple, yew, teak or mahogany is a TREE.
+	 * 1. "dead tree" or "dying tree" is a DEAD_TREE;
+	 * 2. names with "dead", "dying", "stump", "patch", "fallen", "burnt", "unlit", "altar" or "wood" are NONE;
+	 * 3. "fountain" or "waterfall" is a FOUNTAIN;
+	 * 4. "fire", "torch" or "brazier" is a FIRE;
+	 * 5. "fungus", "fungi", "mushroom" or "toadstool" is FUNGUS;
+	 * 6. "tree", anything ending in " tree", or a bare oak, willow, maple, yew, teak or mahogany is a TREE.
 	 * WHY: Names are how the game tells a tree from a rock, and they cover every area at once.
 	 * PRE: None; null is NONE.
 	 * POST: Nothing changes.
@@ -334,6 +416,10 @@ class Scenery
 			return Source.NONE;
 		}
 		String lower = name.toLowerCase(Locale.ROOT).trim();
+		if (DEAD_TREE_NAMES.contains(lower))
+		{
+			return Source.DEAD_TREE;
+		}
 		for (String skip : SKIP_WORDS)
 		{
 			if (lower.contains(skip))
@@ -412,7 +498,7 @@ class Scenery
 
 	/**
 	 * WHAT: Forgets the survey and timers.
-	 * FUNCTION: Empties the spot lists and zeroes the timers; the source cache stays, since names never change.
+	 * FUNCTION: Empties the spot lists and zeroes the timers; the source and shape caches stay, read once each.
 	 * WHY: After a new area loads, the old spots are wrong.
 	 * PRE: Client thread.
 	 * POST: Nothing spawns until the next refresh().
@@ -429,6 +515,9 @@ class Scenery
 		dropletDue = 0;
 		sporeDue = 0;
 		torchDustDue = 0;
+		ghostlightDue = 0;
+		dryLeafDue = 0;
+		graveMistDue = 0;
 	}
 
 	/**
@@ -443,6 +532,7 @@ class Scenery
 	void set(List<Spot> spots)
 	{
 		trees.clear();
+		deadTrees.clear();
 		fires.clear();
 		fountains.clear();
 		fungi.clear();
@@ -473,7 +563,7 @@ class Scenery
 	/**
 	 * WHAT: How far the survey reaches now, in tiles each way.
 	 * FUNCTION: SCENERY_RADIUS times the range, rounded.
-	 * WHY: A wider range finds trees, fires, fountains and fungus further away.
+	 * WHY: A wider range finds trees, dead trees, fires, fountains and fungus further away.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: the radius, at least 1
@@ -591,11 +681,14 @@ class Scenery
 
 	/**
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
-	 * FUNCTION: Reads the name showing now, looks up what that name gives off (sorting it once per name), and if
-	 * it's not NONE, builds a Spot at the object's centre with its top from topOf().
+	 * FUNCTION: Reads the name showing now and looks up what that name gives off (sorting it once per name). A
+	 * plain "Tree" is then checked against its model through shapeFor(), and a dead tree under snow is skipped. If
+	 * it's not NONE,
+	 * builds a Spot at the object's centre with its top from topOf(): a tree with its leaf colours, a dead tree with
+	 * DRY_LEAF and ASH_LEAF.
 	 * WHY: One place that turns an object into a spot.
 	 * PRE: Client thread.
-	 * POST: spots may grow; the source cache may fill in.
+	 * POST: spots may grow; the source and shape caches may fill in.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
@@ -611,6 +704,14 @@ class Scenery
 			return;
 		}
 		Source source = sources.computeIfAbsent(name, Scenery::sourceOf);
+		if (source == Source.TREE && name.trim().equalsIgnoreCase(PLAIN_TREE))
+		{
+			source = shapeFor(id, model);
+		}
+		else if (source == Source.DEAD_TREE && shapeFor(id, model) == Source.NONE)
+		{
+			source = Source.NONE;
+		}
 		if (source == Source.NONE)
 		{
 			return;
@@ -623,7 +724,105 @@ class Scenery
 			colourA = colours[0];
 			colourB = colours[1];
 		}
+		else if (source == Source.DEAD_TREE)
+		{
+			colourA = DRY_LEAF;
+			colourB = ASH_LEAF;
+		}
 		spots.add(new Spot(source, at.getX(), at.getY(), topOf(source, model), colourA, colourB));
+	}
+
+	/**
+	 * WHAT: What a tree object really is, read from its model once.
+	 * FUNCTION: Returns the cached answer for the id; otherwise reads the model through shapeOf() and caches it. A
+	 * model that isn't loaded yet, or has no face colours to read, counts as a TREE and isn't cached, so the next
+	 * survey tries again.
+	 * WHY: Reading every face of every tree each tick would be wasteful, and an object id always has one model.
+	 * PRE: Client thread; model may be null.
+	 * POST: The shape cache may fill in.
+	 * RETURN: TREE, DEAD_TREE or NONE
+	 * THROWS: Nothing.
+	 */
+	Source shapeFor(int id, Renderable model)
+	{
+		Source known = shapes.get(id);
+		if (known != null)
+		{
+			return known;
+		}
+		Model mesh = model == null ? null : model.getModel();
+		if (mesh == null || mesh.getUnlitFaceColors() == null && mesh.getFaceColors1() == null)
+		{
+			return Source.TREE;
+		}
+		Source shape = shapeOf(mesh);
+		shapes.put(id, shape);
+		return shape;
+	}
+
+	/**
+	 * WHAT: Whether a tree's model has leaves.
+	 * FUNCTION: Looks at every face the game draws (skipping hidden and fully see-through ones). A face is a leaf
+	 * when it has a texture (the game's leaf canopies are textured) or its colour has at least LEAF_SATURATION and a
+	 * hue of LEAF_HUE or more. A grey face at SNOW_LIGHTNESS or lighter is snow. With at least LEAFY_SHARE of the
+	 * faces leaves, it's a TREE; else with SNOW_SHARE snowy, it's NONE; else it's a DEAD_TREE. The game keeps the
+	 * unlit colours only while a GPU plugin asks for them; otherwise the lit colours are read instead, which keep
+	 * their hue and saturation, but lighting changes their lightness, so snow isn't looked for then.
+	 * WHY: The game names many bare trees, such as the Wilderness's, just "Tree". Their models are all brown or
+	 * grey bark with no leaf texture, while every living "Tree" has a textured or green canopy (checked against
+	 * the game's own models). A snowy bare tree shouldn't drop leaves or wisps. Falling back to the lit colours
+	 * means the CPU renderer finds bare trees too.
+	 * PRE: None; mesh may be null.
+	 * POST: Nothing changes.
+	 * RETURN: TREE, DEAD_TREE or NONE; TREE when there's no model, no colours or nothing it draws
+	 * THROWS: Nothing.
+	 */
+	static Source shapeOf(Model mesh)
+	{
+		short[] unlit = mesh == null ? null : mesh.getUnlitFaceColors();
+		int[] lit = mesh == null || unlit != null ? null : mesh.getFaceColors1();
+		if (unlit == null && lit == null)
+		{
+			return Source.TREE;
+		}
+		int[] shown = mesh.getFaceColors3();
+		byte[] clear = mesh.getFaceTransparencies();
+		short[] textures = mesh.getFaceTextures();
+		int count = Math.min(mesh.getFaceCount(), unlit != null ? unlit.length : lit.length);
+		int drawn = 0;
+		int leafy = 0;
+		int snowy = 0;
+		for (int face = 0; face < count; face++)
+		{
+			boolean hidden = shown != null && face < shown.length && shown[face] == HIDDEN_FACE_COLOUR;
+			boolean invisible = clear != null && face < clear.length && (clear[face] & BYTE_MASK) == INVISIBLE_FACE;
+			if (hidden || invisible)
+			{
+				continue;
+			}
+			drawn++;
+			if (textures != null && face < textures.length && textures[face] != NO_TEXTURE)
+			{
+				leafy++;
+				continue;
+			}
+			int hsl = unlit != null ? unlit[face] : lit[face];
+			int hue = (hsl >> HUE_SHIFT) & HUE_MASK;
+			int saturation = (hsl >> SATURATION_SHIFT) & SATURATION_MASK;
+			if (saturation >= LEAF_SATURATION && hue >= LEAF_HUE)
+			{
+				leafy++;
+			}
+			else if (unlit != null && saturation < LEAF_SATURATION && (hsl & LIGHTNESS_MASK) >= SNOW_LIGHTNESS)
+			{
+				snowy++;
+			}
+		}
+		if (drawn == 0 || leafy >= drawn * LEAFY_SHARE)
+		{
+			return Source.TREE;
+		}
+		return snowy >= drawn * SNOW_SHARE ? Source.NONE : Source.DEAD_TREE;
 	}
 
 	/**
@@ -711,7 +910,7 @@ class Scenery
 	 * WHY: Keeps topOf() free of nested ternaries.
 	 * PRE: source isn't null.
 	 * POST: Nothing changes.
-	 * RETURN: TREE_TOP, FIRE_TOP, FOUNTAIN_TOP or FUNGUS_TOP, and MIN_TOP for NONE
+	 * RETURN: TREE_TOP (for trees and dead trees), FIRE_TOP, FOUNTAIN_TOP or FUNGUS_TOP, and MIN_TOP for NONE
 	 * THROWS: Nothing.
 	 */
 	private static int defaultTop(Source source)
@@ -719,6 +918,7 @@ class Scenery
 		switch (source)
 		{
 			case TREE:
+			case DEAD_TREE:
 				return TREE_TOP;
 			case FIRE:
 				return FIRE_TOP;
@@ -746,6 +946,8 @@ class Scenery
 		{
 			case TREE:
 				return trees;
+			case DEAD_TREE:
+				return deadTrees;
 			case FIRE:
 				return fires;
 			case FOUNTAIN:
@@ -777,6 +979,7 @@ class Scenery
 	 * FUNCTION: For each source that's on and has spots, adds its per-spot rate (capped) * amount * step to its timer
 	 * and makes a particle for each whole one, up to perFrame(), from a random spot:
 	 * - leaves: start in the canopy and fall slowly, swaying and tumbling;
+	 * - dead trees (see haunt()): wisps wander round the trunk, a few dry leaves fall and grave mist hugs the ground;
 	 * - smoke: soft grey puffs rise from the flame and spread, with sparks shooting up between them;
 	 * - mist: pale puffs hang around the fountain while droplets spatter down;
 	 * - spores: glowing green specks rise from fungus (only when the spores switch is on);
@@ -800,6 +1003,11 @@ class Scenery
 		dropletDue = due(dropletDue, on.mist, fountains, DROPLETS_PER_FOUNTAIN, DROPLET_MAX_RATE, amount * step);
 		sporeDue = due(sporeDue, on.spores, fungi, SPORES_PER_FUNGUS, SPORE_MAX_RATE, amount * step);
 		torchDustDue = due(torchDustDue, on.torchDust, fires, DUST_PER_TORCH, TORCH_DUST_MAX_RATE, amount * step);
+		ghostlightDue = due(ghostlightDue, on.deadTrees, deadTrees, GHOSTLIGHTS_PER_TREE, GHOSTLIGHT_MAX_RATE,
+			amount * step);
+		dryLeafDue = due(dryLeafDue, on.deadTrees, deadTrees, DRY_LEAVES_PER_TREE, DRY_LEAF_MAX_RATE, amount * step);
+		graveMistDue = due(graveMistDue, on.deadTrees, deadTrees, GRAVE_MIST_PER_TREE, GRAVE_MIST_MAX_RATE,
+			amount * step);
 		if (!Ambience.hasAmbientRoom(particles))
 		{
 			return;
@@ -809,6 +1017,7 @@ class Scenery
 		{
 			leaf(particles, pick(particles, trees));
 		}
+		haunt(particles, most);
 		for (int i = 0; smokeDue >= 1 && i < most; i++, smokeDue--)
 		{
 			Spot fire = pick(particles, fires);
@@ -859,6 +1068,45 @@ class Scenery
 	}
 
 	/**
+	 * WHAT: Adds this frame's dead tree particles.
+	 * FUNCTION: For each whole particle due, up to most of each, from a random dead tree:
+	 * - a will-o'-wisp (GHOSTLIGHT) wanders off from somewhere round the trunk, GHOST_GREEN or GHOST_BLUE;
+	 * - a dry leaf falls through leaf(), in the tree's DRY_LEAF and ASH_LEAF;
+	 * - a grave mist puff rises slowly from just above the ground.
+	 * WHY: Dead trees used to give off nothing, or green leaves when the game named them just "Tree". A pale light
+	 * drifting round a bare trunk over cold mist makes them feel haunted instead.
+	 * PRE: Client thread; spawn() has added this frame's time to the timers.
+	 * POST: Particles may be added; the timers drop by one for each.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void haunt(Particles particles, int most)
+	{
+		for (int i = 0; ghostlightDue >= 1 && i < most; i++, ghostlightDue--)
+		{
+			Spot tree = pick(particles, deadTrees);
+			int colour = particles.between(0, 1) < GHOST_MIX ? GHOST_GREEN : GHOST_BLUE;
+			particles.wander(Particles.Kind.GHOSTLIGHT, tree.x + near(particles, GHOSTLIGHT_REACH),
+				tree.y + near(particles, GHOSTLIGHT_REACH),
+				particles.between(tree.top * GHOSTLIGHT_LOW, tree.top * GHOSTLIGHT_HIGH),
+				particles.between(GHOSTLIGHT_SLOW, GHOSTLIGHT_FAST), particles.between(0, Particles.FULL_CIRCLE),
+				particles.between(GHOSTLIGHT_SHORT, GHOSTLIGHT_LONG), GHOSTLIGHT_SIZE, colour);
+		}
+		for (int i = 0; dryLeafDue >= 1 && i < most; i++, dryLeafDue--)
+		{
+			leaf(particles, pick(particles, deadTrees));
+		}
+		for (int i = 0; graveMistDue >= 1 && i < most; i++, graveMistDue--)
+		{
+			Spot tree = pick(particles, deadTrees);
+			particles.drift(Particles.Kind.MIST, tree.x + near(particles, GRAVE_MIST_REACH),
+				tree.y + near(particles, GRAVE_MIST_REACH), particles.between(GRAVE_MIST_LOW, GRAVE_MIST_HIGH), 0, 0,
+				particles.between(GRAVE_MIST_RISE_LOW, GRAVE_MIST_RISE_HIGH),
+				particles.between(GRAVE_MIST_SHORT, GRAVE_MIST_LONG), GRAVE_MIST_SIZE, GRAVE_MIST_COLOUR);
+		}
+	}
+
+	/**
 	 * WHAT: Drops one leaf from a tree.
 	 * FUNCTION: Starts it somewhere in the canopy (between CANOPY_LOW of the height and the top, within CANOPY_REACH
 	 * of the trunk), in one of the tree's two colours, falling at LEAF_FALL_SLOW to LEAF_FALL_FAST with a little
@@ -902,7 +1150,7 @@ class Scenery
 	/**
 	 * WHAT: A random spot from a list.
 	 * FUNCTION: Picks an index with the particles' dice.
-	 * WHY: Spreads the particles over every tree, fire, fountain or fungus.
+	 * WHY: Spreads the particles over every tree, dead tree, fire, fountain or fungus.
 	 * PRE: spots isn't empty.
 	 * POST: The dice move on.
 	 * RETURN: the spot

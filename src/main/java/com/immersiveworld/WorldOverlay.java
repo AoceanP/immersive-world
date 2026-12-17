@@ -471,6 +471,23 @@ class WorldOverlay extends Overlay
 	private static final double SPORE_GLOW = 3.5;
 	private static final double SPORE_GLOW_ALPHA = 0.55;
 
+	// Will-o'-wisps at dead trees.
+	/** A wisp's glow radius as times its size, and the glow's strength. */
+	private static final double GHOSTLIGHT_GLOW = 5;
+	private static final double GHOSTLIGHT_GLOW_ALPHA = 0.5;
+	/** How much a wisp's light dips as it pulses, from 0 to 1, and how fast, in radians per second. */
+	private static final double GHOSTLIGHT_PULSE = 0.35;
+	private static final double GHOSTLIGHT_PULSE_SPEED = 3.1;
+	/** How far a wisp bobs up and down, in pixels, and how fast, in radians per second. */
+	private static final double GHOSTLIGHT_BOB_PIXELS = 4;
+	private static final double GHOSTLIGHT_BOB_SPEED = 1.7;
+	/** A wisp's flame tip: how far above the core it sits and its radius, as times its size, and its strength. */
+	private static final double GHOSTLIGHT_TIP_RISE = 1.4;
+	private static final double GHOSTLIGHT_TIP_SIZE = 0.6;
+	private static final double GHOSTLIGHT_TIP_ALPHA = 0.55;
+	/** How much white is mixed into a wisp's core, so its middle burns brightest. */
+	private static final double GHOSTLIGHT_CORE_WHITE = 0.5;
+
 	/** The camera's angle unit in radians: unlike your orientation, 16384 of them make a full turn. */
 	private static final double CAMERA_UNIT = Perspective.UNIT14;
 
@@ -619,6 +636,7 @@ class WorldOverlay extends Overlay
 		guardedDraw(g, () ->
 		{
 			scenerySwitches.leaves = config.fallingLeaves();
+			scenerySwitches.deadTrees = config.deadTrees();
 			scenerySwitches.smoke = config.fireSmoke();
 			scenerySwitches.mist = config.fountainMist();
 			scenerySwitches.spores = config.caveLife() && caves.isUnderground();
@@ -901,7 +919,8 @@ class WorldOverlay extends Overlay
 	 * - FISH: a fish of its species on its leap, tilting nose up then down, with a splash ring and spray where it
 	 *   leaves the water and where it lands;
 	 * - SWIMMER: a dark fish shape under the water, its tail swinging (a glowfish's spots still glow);
-	 * - RISE: two rings spreading where a fish took a fly, with a dimple at first.
+	 * - RISE: two rings spreading where a fish took a fly, with a dimple at first;
+	 * - GHOSTLIGHT: a will-o'-wisp, a pulsing pale glow with a flame tip that bobs as it drifts.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -979,6 +998,9 @@ class WorldOverlay extends Overlay
 			case RISE:
 				drawRise(g, p, x, y, edge);
 				break;
+			case GHOSTLIGHT:
+				drawGhostlight(g, p, x, y, rgb, swell(life) * edge);
+				break;
 			case SPORE:
 				light(g, x, y, p.size * SPORE_GLOW, rgb, alpha * SPORE_GLOW_ALPHA);
 				g.setColor(colour(rgb, alpha));
@@ -1055,6 +1077,28 @@ class WorldOverlay extends Overlay
 				// A kind with no drawing yet: draw nothing rather than guess.
 				break;
 		}
+	}
+
+	/**
+	 * WHAT: Draws a will-o'-wisp.
+	 * FUNCTION: Bobs it GHOSTLIGHT_BOB_PIXELS up and down and pulses its light by up to GHOSTLIGHT_PULSE, then draws
+	 * a wide soft glow, a smaller flame tip just above, and a core paler than its colour.
+	 * WHY: A ghost light should breathe and flicker, not sit still like a spore.
+	 * PRE: Client thread, while rendering; (x, y) is the wisp's spot on screen; shine is 0 to 1.
+	 * POST: The wisp is drawn.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawGhostlight(Graphics2D g, Particles.Particle p, double x, double y, int rgb, double shine)
+	{
+		double pulse = 1 - GHOSTLIGHT_PULSE + GHOSTLIGHT_PULSE * Math.sin(p.age * GHOSTLIGHT_PULSE_SPEED + p.phase);
+		double bright = shine * pulse;
+		double bobbed = y + GHOSTLIGHT_BOB_PIXELS * Math.sin(p.age * GHOSTLIGHT_BOB_SPEED + p.phase);
+		light(g, x, bobbed, p.size * GHOSTLIGHT_GLOW, rgb, bright * GHOSTLIGHT_GLOW_ALPHA);
+		glow.soft(g, x, bobbed - p.size * GHOSTLIGHT_TIP_RISE, p.size * GHOSTLIGHT_TIP_SIZE * GHOSTLIGHT_GLOW, rgb,
+			bright * GHOSTLIGHT_TIP_ALPHA);
+		g.setColor(colour(Glow.blend(rgb, Glow.WHITE_RGB, GHOSTLIGHT_CORE_WHITE), bright));
+		g.fill(circle(x, bobbed, p.size));
 	}
 
 	/**

@@ -35,8 +35,8 @@ import java.util.Random;
  * WHAT: All the little specks the ground throws up, plus the drifting ambience, the living world and still glints.
  * FUNCTION: Footsteps throw up dust, snow powder, grass flecks, grains, grit and splash droplets; ambience adds
  * snowflakes, sand wisps, pollen, embers, glints, mist, dust and breath; the scenery adds leaves, smoke, sparks,
- * spores and torch dust; caves add drips, bats and fish; butterflies, fireflies and bats wander. A particle's life
- * has three steps:
+ * spores, torch dust, grave mist and ghostlights; caves add drips, bats and fish; butterflies, fireflies,
+ * ghostlights and bats wander. A particle's life has three steps:
  * 1. burst() throws a handful out from a footstep, drift() sets one floating on its own path, wander() sets one
  *    snaking about, single() places a still one, leaper() sets a fish leaping and swimmer() one swimming;
  * 2. update() moves it a bit every frame and lets gravity pull it down;
@@ -95,9 +95,9 @@ final class Particles
 	 * WHAT: Every kind of particle.
 	 * FUNCTION: The kind decides how it flies (its Spray, for bursts) and how it looks in the overlay. DUST to
 	 * DROPLET are footstep bursts (DUST and POWDER also drift in arrival rings); FLAKE, WISP, MOTE, EMBER, LEAF,
-	 * SMOKE, MIST, BREATH, DRIP, SPORE and RISE drift; BUTTERFLY, FIREFLY and BAT wander on snaking paths; FISH
-	 * leap (see leap()) and SWIMMER circle under the water (see swim()); GLINT stays still. LEAF and DRIP rest on
-	 * the ground when they land, for the rest of their life.
+	 * SMOKE, MIST, BREATH, DRIP, SPORE and RISE drift; BUTTERFLY, FIREFLY, BAT and GHOSTLIGHT (a will-o'-wisp at
+	 * a dead tree) wander on snaking paths; FISH leap (see leap()) and SWIMMER circle under the water (see swim());
+	 * GLINT stays still. LEAF and DRIP rest on the ground when they land, for the rest of their life.
 	 * WHY: Effects can just say "a burst of DUST" instead of spelling out every number.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -107,7 +107,7 @@ final class Particles
 	enum Kind
 	{
 		DUST, POWDER, FLECK, GRAIN, GRIT, DROPLET, FLAKE, WISP, MOTE, EMBER, GLINT, LEAF, SMOKE, BUTTERFLY, FIREFLY,
-		MIST, BREATH, DRIP, BAT, SPORE, FISH, SWIMMER, RISE
+		MIST, BREATH, DRIP, BAT, SPORE, FISH, SWIMMER, RISE, GHOSTLIGHT
 	}
 
 	/**
@@ -370,7 +370,7 @@ final class Particles
 	 * 2. each particle ages, and is removed if its life is over;
 	 * 3. a FISH or SWIMMER is placed by its age from its start spot (leap(), swim()), and nothing more happens to it;
 	 * 4. gravity slows its rise (or speeds its fall);
-	 * 5. a wanderer (butterfly, firefly or bat) turns by its spin, swinging from one way to the other over time,
+	 * 5. a wanderer (butterfly, firefly, ghostlight or bat) turns by its spin, swinging from one way to the other,
 	 *    and then every particle moves by its speed;
 	 * 6. if something falling hits the ground, it stops there and skids a little; a leaf or drip stops dead and
 	 *    lies there; any other floating one sinking into the ground (a snowflake landing) is removed.
@@ -686,7 +686,7 @@ final class Particles
 
 	/**
 	 * WHAT: Whether a kind wanders on a snaking path.
-	 * FUNCTION: True for BUTTERFLY, FIREFLY and BAT.
+	 * FUNCTION: True for BUTTERFLY, FIREFLY, BAT and GHOSTLIGHT.
 	 * WHY: update() turns these each frame; every other kind flies straight.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -695,7 +695,7 @@ final class Particles
 	 */
 	static boolean wanders(Kind kind)
 	{
-		return kind == Kind.BUTTERFLY || kind == Kind.FIREFLY || kind == Kind.BAT;
+		return kind == Kind.BUTTERFLY || kind == Kind.FIREFLY || kind == Kind.BAT || kind == Kind.GHOSTLIGHT;
 	}
 
 	/**
