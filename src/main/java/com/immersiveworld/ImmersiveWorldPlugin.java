@@ -235,7 +235,8 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
 	 * ground around it and Scenery.refresh() finds the trees, dead trees, fires, fountains and fungus. Caves learns
 	 * whether your world spot is underground and, while you are, keeps the pools for fish. Weather picks the sky for
-	 * your region (clear underground and in instances, and at once when Weather is off) and notes the roofs nearby.
+	 * your region (clear underground and in instances, and at once when Weather is off) and, while Weather is on,
+	 * notes the roofs out to the rain's widest reach.
 	 * With the debug grid on, the tile under you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience, scenery and weather; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
@@ -278,7 +279,12 @@ public class ImmersiveWorldPlugin extends Plugin
 			}
 			weather.plan(world == null || view.isInstance() || caves.isUnderground() || !config.weather()
 				? Weather.Sky.CLEAR : Weather.forecast(world.getX(), world.getY(), Instant.now().getEpochSecond()));
-			weather.refresh(view, here.getSceneX(), here.getSceneY(), ambience.spawnArea() * Weather.RAIN_REACH);
+			if (config.weather())
+			{
+				// The whole of the rain's widest reach, so zooming out never shows rain on a roof before the next tick.
+				weather.refresh(view, here.getSceneX(), here.getSceneY(),
+					Math.max(ambience.spawnArea() * Weather.RAIN_REACH, Weather.MAX_RAIN_TILES * Ground.TILE_SIZE));
+			}
 			if (config.surfaceGrid())
 			{
 				Ground.Reading reading = ground.read(view, here.getSceneX(), here.getSceneY());

@@ -34,10 +34,11 @@ import net.runelite.api.WorldView;
  * 1. forecast() picks the sky. Each region has a Climate; every hour a front arrives, clear or wet as the climate
  *    leans. A wet front builds from drizzle to its peak and eases off again over its six ten-minute spells.
  * 2. plan() takes that sky; the old one fades out over FADE_SECONDS before the new one fades in.
- * 3. frame() runs every frame: rain falls in a soft-edged circle around you on a gusty wind, never on a roofed tile.
+ * 3. frame() runs every frame: rain falls on a gusty wind across the ground you can see (setReach()), thinning
+ *    softly at its rim, never on a roofed tile.
  * WHY: Weather that changes with the place makes walking somewhere feel like going somewhere. The sky comes only from
- * the clock and the place, and the rain only from your own spot, the roofs and the ground, so everyone in a region
- * sees the same sky and it never reveals anyone.
+ * the clock and the place, and the rain only from your own spot, your own camera, the roofs and the ground, so
+ * everyone in a region sees the same sky and it never reveals anyone.
  * PRE: Client thread. Positions are local units; world x and y are game tiles.
  * POST: Remembers the sky, its strength, the wind, the spawn timer and the shelter map.
  * RETURN: Not applicable.
@@ -90,9 +91,15 @@ class Weather
 	static final double WEATHER_SHARE = 0.55;
 	/** Rain falls thick and fast, so it may add this many times Ambience.perFrame() in one frame. */
 	static final int PER_FRAME_BOOST = 4;
-	/** Rain lands within this many times Ambience.spawnArea() of you, thinning from RIM_FROM of the way out. */
+	/**
+	 * Rain reaches this many times Ambience.spawnArea() from you, or out to the edge of the view when that is further
+	 * (see setReach()), thinning from RIM_FROM of the way out.
+	 */
 	static final double RAIN_REACH = 1.4;
+	/** Rain thins out from this share of the way to its reach. */
 	static final double RIM_FROM = 0.5;
+	/** The edge of the view counts for rain out to this many tiles from you; the occluders follow it. */
+	static final int MAX_RAIN_TILES = 32;
 	/** Raindrop start height range, in local units. */
 	static final double RAIN_LOW = 600;
 	static final double RAIN_HIGH = 900;
@@ -235,6 +242,30 @@ class Weather
 	/** placeAt()'s answer where there's no weather. */
 	static final int NO_PLACE = -1;
 
+	/**
+	 * WHAT: Says whether rain landing at a ground spot can be seen on screen.
+	 * FUNCTION: The overlay projects the spot and the spot RAIN_HIGH above it; tests can say yes or no to everything.
+	 * WHY: Rain that can't be seen is never made, so the particle limit goes where you can see.
+	 * PRE: Not applicable.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Not applicable.
+	 */
+	@FunctionalInterface
+	interface Sight
+	{
+		/**
+		 * WHAT: Whether a ground spot is on screen.
+		 * FUNCTION: Implemented by the caller.
+		 * WHY: frame() asks before making each drop.
+		 * PRE: (x, y) is in local units.
+		 * POST: Nothing changes.
+		 * RETURN: true when it's on screen
+		 * THROWS: Nothing.
+		 */
+		boolean sees(double x, double y);
+	}
+
 	// The sky now, the one it's turning into, and how strong the one now is (0 to 1).
 	private Sky current = Sky.CLEAR;
 	private Sky target = Sky.CLEAR;
@@ -246,6 +277,8 @@ class Weather
 	private double wind;
 	/** Part-drops carried from frame to frame. */
 	private double rainDue;
+	/** How far the rain reaches this frame, in local units, from setReach(); 0 or less means the normal reach. */
+	private double reach;
 	// The roofed tiles near you, by scene tile from (shelterX, shelterY).
 	private boolean[][] shelter = new boolean[0][0];
 	private int shelterX;
@@ -266,7 +299,50 @@ class Weather
 	}
 
 	/**
-	 * WHAT: Forgets the sky, timer and shelter.
+	 * WHAT: Sets how far the rain reaches, for weather that fills the view.
+	 * FUNCTION: Stores the reach; reach() never goes below the normal reach.
+	 * WHY: On a big window with a long draw distance, a fixed circle of rain left an edge you could see (World #4).
+	 * PRE: reach is in local units; 0 or less means the normal reach.
+	 * POST: reach() and frame() use it.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void setReach(double reach)
+	{
+		this.reach = reach;
+	}
+
+	/**
+	 * WHAT: How far the rain reaches now, in local units.
+	 * FUNCTION: The bigger of the normal reach (Ambience.spawnArea() times RAIN_REACH) and the reach set by
+	 * setReach().
+	 * WHY: Shared by frame(), the roof map, the edge fade and the occluders, so all four cover the same ground.
+	 * PRE: ambience isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: the reach
+	 * THROWS: NullPointerException if ambience is null.
+	 */
+	double reach(Ambience ambience)
+	{
+		return Math.max(Checks.notNull(ambience, "ambience").spawnArea() * RAIN_REACH, reach);
+	}
+
+	/**
+	 * WHAT: Whether rain is falling now.
+	 * FUNCTION: True when the sky showing has rain and some strength.
+	 * WHY: The occluders only stretch out to the rain's reach while it's falling.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's raining
+	 * THROWS: Nothing.
+	 */
+	boolean isRaining()
+	{
+		return strength > 0 && current.rain > 0;
+	}
+
+	/**
+	 * WHAT: Forgets the sky, timer, reach and shelter.
 	 * FUNCTION: Back to a clear sky, and the next plan() starts its sky at full strength.
 	 * WHY: After a teleport or logging in you arrive in the weather, rather than watching it roll in.
 	 * PRE: Client thread.
@@ -281,6 +357,7 @@ class Weather
 		strength = 0;
 		snap = true;
 		rainDue = 0;
+		reach = 0;
 		setShelter(0, 0, new boolean[0][0]);
 	}
 
@@ -421,7 +498,7 @@ class Weather
 
 	/**
 	 * WHAT: Notes which tiles near you are roofed.
-	 * FUNCTION: Reads the roof flag of every scene tile within reach (in local units) of yours, plus one, through
+	 * FUNCTION: Reads the roof flag of every scene tile within across (local units) of yours, plus one, through
 	 * Occlusion.underRoof().
 	 * WHY: Rain never falls indoors.
 	 * PRE: Client thread; view isn't null.
@@ -429,9 +506,9 @@ class Weather
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	void refresh(WorldView view, int sceneX, int sceneY, double reach)
+	void refresh(WorldView view, int sceneX, int sceneY, double across)
 	{
-		int radius = (int) Math.ceil(reach / Ground.TILE_SIZE) + 1;
+		int radius = (int) Math.ceil(across / Ground.TILE_SIZE) + 1;
 		byte[][][] settings = view.getTileSettings();
 		int plane = view.getPlane();
 		boolean[][] roofed = new boolean[radius * 2 + 1][radius * 2 + 1];
@@ -485,21 +562,24 @@ class Weather
 	 *    becomes it; the target then strengthens to full (CLEAR stays at 0).
 	 * 2. While the weather's share of the limit has room, adds this frame's rain at its rate times strength, gusts
 	 *    (GUST_DEPTH times two slow waves, so rain comes in uneven waves), Ambience.area() and the Particle density.
-	 *    Each drop picks a spot evenly in the circle of reach, kept with a chance falling from 1 at RIM_FROM of the way
-	 *    out to 0 at the rim, and never on a roofed tile. It starts RAIN_LOW to RAIN_HIGH up and upwind, falls at
-	 *    the sky's speed, and lives SPLASH_SECONDS past landing for its splash. Snowy ground gets none; Ambience's
-	 *    snowfall covers it.
+	 *    The rate and the per-frame cap grow with the square of reach() over the normal reach, so a wider reach is as
+	 *    thick until the weather's share of the limit is full; no frame adds more than the room left in it. Each drop
+	 *    picks a spot evenly in the circle of reach(), kept with a chance falling from 1 at RIM_FROM of the way out to
+	 *    0 at the rim, and only when sight sees it and it isn't on a roofed tile. It starts RAIN_LOW to RAIN_HIGH up
+	 *    and upwind, falls at the sky's speed, and lives SPLASH_SECONDS past landing for its splash. Snowy ground gets
+	 *    none; Ambience's snowfall covers it.
 	 * WHY: Called every frame, so the weather is smooth at any frame rate, and a circle of rain that thins out has
 	 * no edge to see.
 	 * PRE: Client thread. dt is seconds; amount is the Particle density.
 	 * POST: Particles may be added; the sky, wind and timer move on.
 	 * RETURN: Nothing.
-	 * THROWS: NullPointerException if particles or ambience is null.
+	 * THROWS: NullPointerException if particles, ambience or sight is null.
 	 */
-	void frame(Particles particles, Ambience ambience, double x, double y, double dt, double amount)
+	void frame(Particles particles, Ambience ambience, Sight sight, double x, double y, double dt, double amount)
 	{
 		Checks.notNull(particles, "particles");
 		Checks.notNull(ambience, "ambience");
+		Checks.notNull(sight, "sight");
 		double step = dt > 0 ? Math.min(dt, Particles.MAX_STEP) : 0;
 		clock += step;
 		wind += WIND_TURN * step;
@@ -516,8 +596,8 @@ class Weather
 		{
 			strength = current == Sky.CLEAR ? 0 : Math.min(1, strength + step / FADE_SECONDS);
 		}
-		if (strength <= 0 || current.rain <= 0 || ambience.isSnowy()
-			|| particles.getLive().size() >= Math.round(particles.getLimit() * WEATHER_SHARE))
+		long room = Math.round(particles.getLimit() * WEATHER_SHARE) - particles.getLive().size();
+		if (strength <= 0 || current.rain <= 0 || ambience.isSnowy() || room <= 0)
 		{
 			rainDue = 0;
 			return;
@@ -526,17 +606,19 @@ class Weather
 		double speed = current.wind * strength * gust;
 		double windX = Math.cos(wind) * speed;
 		double windY = Math.sin(wind) * speed;
-		double reach = ambience.spawnArea() * RAIN_REACH;
-		rainDue += current.rain * gust * ambience.area() * amount * step * strength;
-		int most = ambience.perFrame() * PER_FRAME_BOOST;
+		double normal = ambience.spawnArea() * RAIN_REACH;
+		double far = reach(ambience);
+		double wider = (far / normal) * (far / normal);
+		rainDue += current.rain * gust * ambience.area() * wider * amount * step * strength;
+		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * PER_FRAME_BOOST * wider));
 		for (int i = 0; rainDue >= 1 && i < most; i++, rainDue--)
 		{
 			double angle = particles.between(0, Particles.FULL_CIRCLE);
 			double out = Math.sqrt(particles.between(0, 1));
 			double rim = Motion.clamp((out - RIM_FROM) / (1 - RIM_FROM));
-			double landX = x + Math.cos(angle) * out * reach;
-			double landY = y + Math.sin(angle) * out * reach;
-			if (particles.between(0, 1) < 1 - rim * rim && !sheltered(landX, landY))
+			double landX = x + Math.cos(angle) * out * far;
+			double landY = y + Math.sin(angle) * out * far;
+			if (particles.between(0, 1) < 1 - rim * rim && !sheltered(landX, landY) && sight.sees(landX, landY))
 			{
 				double z = particles.between(RAIN_LOW, RAIN_HIGH);
 				double fall = particles.between(current.fallSlow, current.fallFast);

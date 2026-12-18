@@ -28,15 +28,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import java.awt.Rectangle;
 import java.lang.reflect.Proxy;
 import net.runelite.api.Constants;
 import net.runelite.api.Model;
 import net.runelite.api.Renderable;
+import net.runelite.api.geometry.SimplePolygon;
 import org.junit.Test;
 
 /**
- * WHAT: Tests the pure checks behind the 1.4.1 and 1.6.1 fixes: roofs, raised ground, docks, torch heights and
- * real model surfaces.
+ * WHAT: Tests the pure checks behind the 1.4.1, 1.6.1 and 1.8.1 fixes: roofs, raised ground, docks, torch heights,
+ * real model surfaces and hulls fully on screen.
  * FUNCTION: Checks which floors count as drawn, which ground counts as raised, which tiles are bridges, how near
  * ground must be to hide a spot, how tall an animated torch is, and when a model's triangle covers a point.
  * WHY: Effects shouldn't show through roofs, cliffs, docks, canopies or walls, effects in front of them shouldn't
@@ -99,6 +101,17 @@ public class OcclusionTest
 	private static final int DECK_CORNER = -200;
 	/** The bridge test's arrays are this many corners across. */
 	private static final int BRIDGE_GRID = 3;
+	/** The test canvas's size, in pixels; wider than tall, as in resizable mode. */
+	private static final int CANVAS_WIDTH = 1646;
+	private static final int CANVAS_HEIGHT = 1009;
+	/** A small test hull's corners, well inside the canvas and clear of x = CANVAS_HEIGHT. */
+	private static final int HULL_LEFT = 300;
+	private static final int HULL_RIGHT = 400;
+	private static final int HULL_TOP = 300;
+	/** How many corners the test hulls have. */
+	private static final int HULL_CORNERS = 4;
+	/** How far right of the canvas the off-canvas hull starts, in pixels. */
+	private static final int OFF_CANVAS = 50;
 
 	/**
 	 * WHAT: Upper floors count unless you or the camera are under a roof.
@@ -504,5 +517,50 @@ public class OcclusionTest
 		};
 		return (Renderable) Proxy.newProxyInstance(OcclusionTest.class.getClassLoader(), types,
 			(proxy, method, args) -> method.getName().equals("getModelHeight") ? (Object) 0 : shape);
+	}
+
+	/**
+	 * WHAT: Object hulls fully on screen are kept.
+	 * FUNCTION: Builds RuneLite SimplePolygons (what object hulls are) inside the canvas, right of it and across its
+	 * right edge, then none, and checks onCanvas().
+	 * WHY: SimplePolygon.intersects() only sees shapes crossing the rectangle's edges, which dropped nearly every
+	 * object on screen since 1.4.1 (World #1, seen on 1.6.1: only things on a line and at the screen's edges hid
+	 * effects).
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void hullsFullyOnScreenAreKept()
+	{
+		Rectangle canvas = new Rectangle(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+		assertTrue(Occlusion.onCanvas(box(HULL_LEFT, HULL_TOP), canvas));
+		assertFalse(Occlusion.onCanvas(box(CANVAS_WIDTH + OFF_CANVAS, HULL_TOP), canvas));
+		assertTrue(Occlusion.onCanvas(box(CANVAS_WIDTH - OFF_CANVAS, HULL_TOP), canvas));
+		assertFalse(Occlusion.onCanvas(null, canvas));
+	}
+
+	/**
+	 * WHAT: A square test hull, as RuneLite gives object hulls.
+	 * FUNCTION: A SimplePolygon with its top-left corner at (left, top), HULL_RIGHT - HULL_LEFT pixels across.
+	 * WHY: Keeps the on-canvas test short.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the hull
+	 * THROWS: Nothing.
+	 */
+	private static SimplePolygon box(int left, int top)
+	{
+		int side = HULL_RIGHT - HULL_LEFT;
+		int[] xs =
+		{
+			left, left + side, left + side, left
+		};
+		int[] ys =
+		{
+			top, top, top + side, top + side
+		};
+		return new SimplePolygon(xs, ys, HULL_CORNERS);
 	}
 }

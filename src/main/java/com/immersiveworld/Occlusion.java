@@ -50,7 +50,8 @@ import net.runelite.api.gameval.VarbitID;
  * WHAT: Knows which walls, objects and raised ground stand between the camera and a spot, so effects
  * behind them aren't drawn.
  * FUNCTION:
- * 1. collect() runs once a frame. Within a little past the scenery's reach of you, it keeps the shape on screen
+ * 1. collect() runs once a frame. Within a little past the scenery's reach of you (or the rain's while it rains, up
+ *    to MAX_OCCLUDER_RADIUS), it keeps the shape on screen
  *    and the distance from the camera of:
  *    - every wall, wall decoration, game object and floor tile on the floors above yours while the game is
  *      drawing them, and every wall, wall decoration and game object on yours, so roofs and the tops of
@@ -79,6 +80,11 @@ final class Occlusion
 	static final int OCCLUDER_RADIUS = 8;
 	/** How many tiles past the scenery's reach they are looked at, so the furthest effects can still be hidden. */
 	static final int OCCLUDER_SPARE = 1;
+	/**
+	 * The most tiles each way walls and objects are gathered: the rain's furthest reach plus OCCLUDER_SPARE. Scenery
+	 * past it (Particle range above about 320%) isn't hidden, which keeps the work each frame bounded.
+	 */
+	static final int MAX_OCCLUDER_RADIUS = Weather.MAX_RAIN_TILES + OCCLUDER_SPARE;
 	/** How much nearer the camera a wall or object must be to hide a spot, in local units (half a tile). */
 	static final double DEPTH_MARGIN = Ground.TILE_SIZE / 2.0;
 	/**
@@ -379,10 +385,10 @@ final class Occlusion
 
 	/**
 	 * WHAT: Gathers this frame's walls, objects, raised ground and boats around a spot.
-	 * FUNCTION: Reads the camera position and canvas, works out the radius (reach, the scenery's reach in tiles,
-	 * plus OCCLUDER_SPARE, and at least OCCLUDER_RADIUS) and the highest floor the game is drawing, then keeps
-	 * the walls and objects on each floor from yours up to that one, the floor tiles above yours, the raised
-	 * ground on yours, and the boats nearby.
+	 * FUNCTION: Reads the camera position and canvas, works out the radius (reach, the scenery's or rain's reach in
+	 * tiles, plus OCCLUDER_SPARE, at least OCCLUDER_RADIUS and at most MAX_OCCLUDER_RADIUS) and the highest floor
+	 * the game is drawing, then keeps the walls and objects on each floor from yours up to that one, the floor tiles
+	 * above yours, the raised ground on yours, and the boats nearby.
 	 * WHY: Once a frame is enough; every effect is then tested against the same list.
 	 * PRE: Client thread, while rendering; view is the top-level view and isn't null.
 	 * POST: The occluders are replaced.
@@ -405,7 +411,7 @@ final class Occlusion
 		{
 			return;
 		}
-		int radius = Math.max(OCCLUDER_RADIUS, reach + OCCLUDER_SPARE);
+		int radius = Math.min(MAX_OCCLUDER_RADIUS, Math.max(OCCLUDER_RADIUS, reach + OCCLUDER_SPARE));
 		int cameraTileX = (int) Math.floor(cameraX / Ground.TILE_SIZE);
 		int cameraTileY = (int) Math.floor(cameraY / Ground.TILE_SIZE);
 		boolean roofsHidden = client.getVarbitValue(VarbitID.OPTION_HIDE_ROOFTOPS) != 0
@@ -766,9 +772,11 @@ final class Occlusion
 
 	/**
 	 * WHAT: Keeps one shape, if there is one.
-	 * FUNCTION: Adds an Occluder unless the shape is null or misses the canvas.
+	 * FUNCTION: Adds an Occluder unless the shape is null or its bounds miss the canvas.
 	 * WHY: Shapes are null for things behind the camera or without a model, and a shape off the canvas can't
-	 * cover anything drawn; dropping it keeps hides() quick.
+	 * cover anything drawn; dropping it keeps hides() quick. The bounds are tested, not the shape: object hulls
+	 * are RuneLite SimplePolygons, whose intersects() only sees shapes crossing the rectangle's edges (and a line
+	 * at x equal to its height), so it dropped nearly every object fully on screen.
 	 * PRE: source is null when only the depth should be used.
 	 * POST: An occluder may be added.
 	 * RETURN: Nothing.
@@ -776,10 +784,25 @@ final class Occlusion
 	 */
 	private void keep(Shape shape, double depth, double margin, Source source)
 	{
-		if (shape != null && shape.intersects(canvas))
+		if (onCanvas(shape, canvas))
 		{
 			occluders.add(new Occluder(shape, depth, margin, source));
 		}
+	}
+
+	/**
+	 * WHAT: Whether a shape can be seen on the canvas.
+	 * FUNCTION: True when the shape isn't null and its bounding box meets the screen area.
+	 * WHY: Split from keep() so tests can check it with a RuneLite SimplePolygon.
+	 * PRE: area isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's on the canvas
+	 * THROWS: NullPointerException if area is null.
+	 */
+	static boolean onCanvas(Shape shape, Rectangle area)
+	{
+		Checks.notNull(area, "area");
+		return shape != null && shape.getBounds().intersects(area);
 	}
 
 	/**

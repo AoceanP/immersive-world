@@ -51,14 +51,14 @@ screen, through the game's own projection, so the measure follows the zoom, the 
 0.35 pixels per unit draws them as tuned; the scale is kept between 0.6 and 1.8. Puffs are already sized in local units,
 and sand wisps are drawn between two projected points, so they're left alone.
 
-**Particle range** (50% to 200%, key `particleRange`) scales the ambience survey (7 tiles), the spawn square (6
-tiles), the scenery survey (10 tiles) and, by the area, every rate cap, the scenery spot cap and the per-frame cap, so
-a wider range is about as full until the ambient share (70% of the quality's limit) is reached. 200% snow wants about
-800 flakes, so High (630) is a little thinner and Low thinner still. Indoor dust keeps its rate, since it comes from
-the roofed tiles found, not the square. Flakes, wisps, motes and butterflies fade out over the last 20% of the spawn
-square, which leaves default weather slightly fainter at its rim than 1.2.0. The camera's yaw is 14-bit (16384 to a
-turn, `Perspective.UNIT14`), unlike your 11-bit orientation. **Particle density** is the old Effect size; its key stays
-`effectSize` so saved settings carry over.
+**Particle range** (50% to 400% since 1.8.1, key `particleRange`) scales the ambience survey (7 tiles), the spawn
+square (6 tiles), the scenery survey (10 tiles) and, by the area, every rate cap, the scenery spot cap and the
+per-frame cap, so a wider range is about as full until the ambient share (70% of the quality's limit) is reached. 200%
+snow wants about 800 flakes, so High (630) is a little thinner and Low thinner still. Indoor dust keeps its rate,
+since it comes from the roofed tiles found, not the square. Flakes, wisps, motes and butterflies fade out over the
+last 20% of the spawn square, which leaves default weather slightly fainter at its rim than 1.2.0. The camera's yaw is
+14-bit (16384 to a turn, `Perspective.UNIT14`), unlike your 11-bit orientation. **Particle density** is the old Effect
+size; its key stays `effectSize` so saved settings carry over.
 
 ## Caves (1.4.0; fish 1.5.0 and 1.6.0)
 
@@ -99,10 +99,20 @@ it's dry. Skies fade out then in over 40 s each, and snap after a reset. Drizzle
 square range unit (times density, strength and a gust), evenly within 1.4 times the spawn area, thinning from halfway,
 never on a roofed tile, as a `RAIN` streak and then a splash ring that rests 0.3 s. Weather stops at 55% of the limit.
 
+1.8.1: Weather is off by default. While it rains, the overlay looks out in two-tile rings along 24 directions for the
+last ring with ground on screen (up to 32 tiles), and the rain fills that circle; the rate and per-frame cap grow with
+the area (never past the weather's share), and a drop is made only when its landing spot, or the spot 900 units above
+it, is on screen (40 px slack). The reach grows at once and eases back in at 1.5 a second. The roof map, edge fade and
+occluders use the same reach; occluders stop at 33 tiles. `Occlusion.onCanvas()` tests a hull's bounding box, because
+RuneLite's `SimplePolygon.intersects()` only sees shapes crossing the rectangle's edges (and, with its axes swapped on
+the right edge, a line at x equal to the canvas height), which dropped nearly every object on screen. Overlay 271
+(Stranglewood and Tapoyauik snow) and 381 to 392 (Amoxliatl's ice) are snow.
+
 ## Hiding behind things (1.4.1; real shapes 1.6.1)
 
 The overlay paints over the finished scene, so `Occlusion` decides what an effect is behind. Each frame it keeps
-screen shapes out to one tile past the scenery's reach (at least 8 tiles):
+screen shapes out to one tile past the scenery's reach (at least 8 tiles; while it rains, the rain's reach; at most
+33 tiles since 1.8.1):
 
 - walls, wall decorations and game objects on your floor, plus walls, wall decorations, game objects and floor
   tiles on every floor above that the game draws. Roofs and the tops of tall buildings sit on the upper floors. The

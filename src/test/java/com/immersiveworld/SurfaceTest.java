@@ -232,4 +232,30 @@ public class SurfaceTest
 		int pastSeas = Surface.OCEAN_TEXTURE_LAST + 1;
 		assertEquals(Surface.Kind.GRASS, Surface.classify(GRASS_UNDERLAY, 0, green, pastSeas));
 	}
+
+	/**
+	 * WHAT: Snow and ice in newer cold areas count as snow.
+	 * FUNCTION: Classifies the Stranglewood's snow overlay and the first, a middle and the last of Amoxliatl's ice
+	 * overlays over a grey dirt colour, then the id just past the ice, which stays dirt.
+	 * WHY: Footsteps stayed dirt-coloured around Vardorvis and in Amoxliatl's lair (reported on Discord).
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void newerColdAreasAreSnow()
+	{
+		int grey = pack(0, 0, MID_LIGHTNESS);
+		int middle = (Surface.ICE_OVERLAY_FIRST + Surface.ICE_OVERLAY_LAST) / 2;
+		assertEquals(Surface.Kind.SNOW, Surface.classify(BLENDED_UNDERLAY, Surface.STRANGLEWOOD_SNOW_OVERLAY, grey,
+			Surface.NO_TEXTURE));
+		assertEquals(Surface.Kind.SNOW, Surface.classify(BLENDED_UNDERLAY, Surface.ICE_OVERLAY_FIRST, grey,
+			Surface.NO_TEXTURE));
+		assertEquals(Surface.Kind.SNOW, Surface.classify(BLENDED_UNDERLAY, middle, grey, Surface.NO_TEXTURE));
+		assertEquals(Surface.Kind.SNOW, Surface.classify(BLENDED_UNDERLAY, Surface.ICE_OVERLAY_LAST, grey,
+			Surface.NO_TEXTURE));
+		int pastIce = Surface.ICE_OVERLAY_LAST + 1;
+		assertEquals(Surface.Kind.DIRT, Surface.classify(BLENDED_UNDERLAY, pastIce, grey, Surface.NO_TEXTURE));
+	}
 }

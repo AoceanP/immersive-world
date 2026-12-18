@@ -55,6 +55,8 @@ public class WeatherTest
 	private static final double RAIN_WATCH_SECONDS = 2;
 	/** How many tiles each side the all-roofed shelter map covers. */
 	private static final int SHELTER_SIZE = 200;
+	/** How many times the normal rain reach the view reaches in the wide-view test. */
+	private static final double WIDE_VIEW_TIMES = 2;
 	/** Half the fade, for the fade check. */
 	private static final double HALF_FADE = 0.5;
 	/** A tile in Zanaris, another realm with no weather. */
@@ -200,6 +202,43 @@ public class WeatherTest
 	}
 
 	/**
+	 * WHAT: Checks rain fills a wider view, never lands out of sight, and forgets the view when cleared.
+	 * FUNCTION: Sets the reach to WIDE_VIEW_TIMES the normal one and checks reach() and that drops land past the
+	 * normal reach; then runs with a Sight that sees nothing and expects no drops; then clear() and checks reach() is
+	 * back to normal.
+	 * WHY: World #4: rain stopped short of the edge of the view.
+	 * PRE: None.
+	 * POST: Nothing kept.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError if any check fails.
+	 */
+	@Test
+	public void rainFillsTheViewButOnlyWhereSeen()
+	{
+		Ambience open = new Ambience();
+		Weather weather = new Weather();
+		weather.plan(Weather.Sky.RAIN);
+		double normal = open.spawnArea() * Weather.RAIN_REACH;
+		assertTrue(weather.isRaining());
+		weather.setReach(normal * WIDE_VIEW_TIMES);
+		assertEquals(normal * WIDE_VIEW_TIMES, weather.reach(open), 0);
+		Particles particles = new Particles(DICE_SEED);
+		run(weather, particles, open, RAIN_WATCH_SECONDS);
+		assertTrue(particles.getLive().stream().anyMatch(p -> p.kind == Particles.Kind.RAIN
+			&& Math.hypot(p.x - PLAYER_SPOT, p.y - PLAYER_SPOT) > normal));
+
+		Particles hidden = new Particles(DICE_SEED);
+		for (double t = 0; t < RAIN_WATCH_SECONDS; t += FRAME_SECONDS)
+		{
+			weather.frame(hidden, open, (x, y) -> false, PLAYER_SPOT, PLAYER_SPOT, FRAME_SECONDS, NORMAL_SIZE);
+		}
+		assertTrue(hidden.getLive().isEmpty());
+
+		weather.clear();
+		assertEquals(normal, weather.reach(open), 0);
+	}
+
+	/**
 	 * WHAT: Runs weather frames, moving the particles.
 	 * FUNCTION: frame() and update() every FRAME_SECONDS for the given time, at PLAYER_SPOT.
 	 * WHY: Shared by the tests.
@@ -212,7 +251,8 @@ public class WeatherTest
 	{
 		for (double t = 0; t < seconds; t += FRAME_SECONDS)
 		{
-			weather.frame(particles, ambience, PLAYER_SPOT, PLAYER_SPOT, FRAME_SECONDS, NORMAL_SIZE);
+			weather.frame(particles, ambience, (x, y) -> true, PLAYER_SPOT, PLAYER_SPOT, FRAME_SECONDS,
+				NORMAL_SIZE);
 			particles.update(FRAME_SECONDS);
 		}
 	}

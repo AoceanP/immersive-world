@@ -1,6 +1,6 @@
 # Immersive World
 
-In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. Drizzle and rain roll through each region, so Morytania is often damp, Karamja gets tropical downpours and the desert stays dry. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. Turn on Weather and drizzle and rain roll through each region, so Morytania is often damp, Karamja gets tropical downpours and the desert stays dry. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
@@ -38,9 +38,11 @@ The plugin looks at the ground around you every game tick and picks the weather 
 
 ## Weather
 
+Weather is off by default for now while it's being built out. Turn it on under Ambience.
+
 Each part of the world has its own climate, and a new weather front rolls in every hour. Morytania and the Wilderness are often wet, Karamja and its neighbours get tropical downpours, Tirannwn has lots of drizzle, the Fremennik Province is cold and wet (dry over snowy ground), Varlamore is warm and mostly clear, and the desert stays dry. A wet front starts as drizzle, builds to rain and eases off again. Everyone in the same region sees the same sky, because it comes from the clock rather than from chance on your computer.
 
-- **Rain:** thin streaks fall at a slant with the wind in a soft circle around you and leave splash rings where they land. It comes in gusts and never falls under a roof. Drizzle is lighter and slower.
+- **Rain:** thin streaks fall at a slant with the wind across everything you can see (up to 32 tiles away) and leave splash rings where they land. It comes in gusts and never falls under a roof. Drizzle is lighter and slower.
 
 Weather fades in and out over about forty seconds. After a teleport you arrive in whatever weather is there. Caves, dungeons and instances stay dry.
 
@@ -62,7 +64,7 @@ When the screen is already busy, the living world waits, so your own footsteps a
 
 Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies, glints, bats, drips, fish, spores and will-o'-wisps grow as you zoom in and look smaller further away, like the world around them.
 
-**Particle range** sets how far from you the weather, wildlife and scenery reach. A wider range adds more particles over the bigger area (up to the Particle quality's limit, so 200% snow is a little thinner on High and more so on Low), and the weather fades out softly towards the edge instead of stopping at a hard line.
+**Particle range** sets how far from you the weather, wildlife and scenery reach. A wider range adds more particles over the bigger area (up to the Particle quality's limit, so 200% snow is a little thinner on High, 400% about a fifth as thick, and Low thinner still), and the weather fades out softly towards the edge instead of stopping at a hard line.
 
 **Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, firefly glow on the ground, spark trails and star glints, and allows more particles at once.
 
@@ -79,9 +81,9 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 ## Settings
 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
-- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust, Weather (all on)
+- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life, Haunted dead trees (all on)
-- **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
+- **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 400%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles), Show occluders (off)
 
 ## Surface grid

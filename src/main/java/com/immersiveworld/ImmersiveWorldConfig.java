@@ -56,7 +56,7 @@ public interface ImmersiveWorldConfig extends Config
 	int DEFAULT_SIZE = 100;
 	/** Particle range limits and default, as a percentage of the normal reach. */
 	int MIN_RANGE = 50;
-	int MAX_RANGE = 200;
+	int MAX_RANGE = 400;
 	int DEFAULT_RANGE = 100;
 	/** The most particles alive at once at each Quality. */
 	int LOW_LIMIT = 300;
@@ -415,8 +415,9 @@ public interface ImmersiveWorldConfig extends Config
 
 	/**
 	 * WHAT: Whether weather fronts roll through.
-	 * FUNCTION: On by default. Each region has its own climate (Morytania gloomy, the desert dry, Karamja tropical,
-	 * the north cold); an hourly front brings drizzle or rain that builds and eases, the same for everyone there.
+	 * FUNCTION: Off by default until it is built out. Each region has its own climate (Morytania gloomy, the
+	 * desert dry, Karamja tropical, the north cold); an hourly front brings drizzle or rain that builds and eases, the
+	 * same for everyone there.
 	 * WHY: Weather that changes with the place makes walking somewhere feel like going somewhere.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -427,7 +428,7 @@ public interface ImmersiveWorldConfig extends Config
 		description = "Drizzle and rain that change with the region", section = AMBIENCE_SECTION, position = 9)
 	default boolean weather()
 	{
-		return true;
+		return false;
 	}
 
 	/**

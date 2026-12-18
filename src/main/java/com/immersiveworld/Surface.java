@@ -54,6 +54,11 @@ final class Surface
 	static final int OCEAN_TEXTURE_FIRST = 130;
 	/** The last of the sea textures Sailing added. */
 	static final int OCEAN_TEXTURE_LAST = 189;
+	/** The near-white snow overlay of the Stranglewood (around Vardorvis) and the mountains by Tapoyauik. */
+	static final int STRANGLEWOOD_SNOW_OVERLAY = 271;
+	/** Amoxliatl's lair floor: dark ice (the first) and a blue-grey ice palette up to the last. */
+	static final int ICE_OVERLAY_FIRST = 381;
+	static final int ICE_OVERLAY_LAST = 392;
 	/** The texture of the sea at the edge of the map. */
 	static final int OCEAN_EDGE_TEXTURE = 208;
 	/** The floor id meaning "no floor here". */
@@ -188,9 +193,11 @@ final class Surface
 		put(TEXTURE_KINDS, Kind.STONE, 2, 11, 15, 23, 35, 38, 42, 43, 46, 95, 120);
 		put(TEXTURE_KINDS, Kind.GRASS, 18, 28);
 
-		// Overlays: water, snow, sand, grass, dirt paths and grunge, gravel, wood, stone and brick, lava, carpet.
+		// Overlays: water, snow (with the Stranglewood's and Amoxliatl's), sand, grass, dirt paths and grunge, gravel,
+		// wood, stone and brick, lava, carpet.
 		put(OVERLAY_KINDS, Kind.WATER, 6, 7, 41, 104, 128, 136, 151, 156, 158, 196);
-		put(OVERLAY_KINDS, Kind.SNOW, 30, 33, 254);
+		put(OVERLAY_KINDS, Kind.SNOW, 30, 33, 254, STRANGLEWOOD_SNOW_OVERLAY);
+		putRange(OVERLAY_KINDS, Kind.SNOW, ICE_OVERLAY_FIRST, ICE_OVERLAY_LAST);
 		put(OVERLAY_KINDS, Kind.SAND, 25, 26, 76);
 		put(OVERLAY_KINDS, Kind.GRASS, 29);
 		put(OVERLAY_KINDS, Kind.DIRT, 14, 15, 16, 21, 22, 23, 36, 48, 49, 60, 77, 80, 81, 82, 83, 85, 88, 89, 90,

@@ -32,6 +32,7 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
 import java.awt.Paint;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Stroke;
@@ -84,6 +85,16 @@ class WorldOverlay extends Overlay
 	private static final long PARTICLE_SEED = 7;
 	/** A whole 100 percent; Particle density and range are divided by it to get a scale, so 100% is 1. */
 	static final double FULL_PERCENT = 100.0;
+	/** The edge of the view counts for rain out to this far from you, in local units (Weather.MAX_RAIN_TILES). */
+	static final double MAX_RAIN_REACH = Weather.MAX_RAIN_TILES * Ground.TILE_SIZE;
+	/** The edge of the view is looked for in rings this far apart, in local units (two tiles). */
+	private static final double VIEW_RING_STEP = 2 * Ground.TILE_SIZE;
+	/** How many directions each ring is looked along. */
+	private static final int VIEW_DIRECTIONS = 24;
+	/** How fast the rain's reach shrinks back towards a nearer edge, as a share of the gap a second. */
+	private static final double REACH_EASE = 1.5;
+	/** A ground spot counts as on screen this many pixels past the canvas, so rain never stops short of its edge. */
+	private static final int SIGHT_MARGIN = 40;
 	/** Fully solid, as an alpha from 0 to 255. */
 	private static final int OPAQUE_ALPHA = 255;
 	/** Bit offsets of red and green in 0xRRGGBB. */
@@ -542,6 +553,10 @@ class WorldOverlay extends Overlay
 	/** The camera's turn this frame: a step along (yawCos, yawSin) moves a point across the screen only. */
 	private double yawCos = 1;
 	private double yawSin;
+	/** The canvas this frame, widened by SIGHT_MARGIN, for onScreen(). */
+	private final Rectangle sightBox = new Rectangle();
+	/** The rain's reach, in local units: it grows at once and shrinks gently, so it doesn't flicker as you turn. */
+	private double rainReach;
 	/** Where you stand this frame, in local units, for fading weather at the edge of the range. */
 	private double hereX;
 	private double hereY;
@@ -575,7 +590,7 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: Removes every particle and mark.
-	 * FUNCTION: Clears both lists and the frame clock.
+	 * FUNCTION: Clears both lists, the frame clock and the rain's reach.
 	 * WHY: For logging out, hopping or a new area, where old positions mean nothing.
 	 * PRE: Client thread.
 	 * POST: Nothing is drawn until new effects start.
@@ -587,6 +602,7 @@ class WorldOverlay extends Overlay
 		particles.clear();
 		marks.clear();
 		lastNanos = 0;
+		rainReach = 0;
 	}
 
 	/**
@@ -596,7 +612,8 @@ class WorldOverlay extends Overlay
 	 * 2. Plays footsteps, then spawns ambience, breath, caves, weather and scenery around you (around your boat when
 	 *    sailing).
 	 * 3. Moves particles and ages marks.
-	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach,
+	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach
+	 *    (or the rain's while it rains, at most Occlusion.MAX_OCCLUDER_RADIUS),
 	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped. With Show
 	 *    occluders on, outlines what was gathered on top.
 	 * The Particle quality sets the particle limit and how much is drawn.
@@ -647,7 +664,18 @@ class WorldOverlay extends Overlay
 				dt, amount);
 			caves.spawn(particles, config.caveLife(), ambience, here.getX(), here.getY(), dt, amount);
 		});
-		guardedDraw(g, () -> weather.frame(particles, ambience, here.getX(), here.getY(), dt, amount));
+		guardedDraw(g, () ->
+		{
+			sightBox.setBounds(-SIGHT_MARGIN, -SIGHT_MARGIN, client.getCanvasWidth() + 2 * SIGHT_MARGIN,
+				client.getCanvasHeight() + 2 * SIGHT_MARGIN);
+			if (weather.isRaining() && !ambience.isSnowy())
+			{
+				double edge = viewReach(here.getX(), here.getY());
+				rainReach = edge >= rainReach ? edge : rainReach + (edge - rainReach) * Math.min(1, dt * REACH_EASE);
+				weather.setReach(rainReach);
+			}
+			weather.frame(particles, ambience, this::rainShows, here.getX(), here.getY(), dt, amount);
+		});
 		guardedDraw(g, () ->
 		{
 			scenerySwitches.leaves = config.fallingLeaves();
@@ -665,7 +693,10 @@ class WorldOverlay extends Overlay
 		{
 			return null;
 		}
-		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), scenery.radius()));
+		int reach = weather.isRaining() && !ambience.isSnowy()
+			? Math.max(scenery.radius(), (int) Math.ceil(weather.reach(ambience) / Ground.TILE_SIZE))
+			: scenery.radius();
+		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), reach));
 		double yaw = cameraAngle(client.getCameraYaw());
 		yawCos = Math.cos(yaw);
 		yawSin = Math.sin(yaw);
@@ -685,6 +716,87 @@ class WorldOverlay extends Overlay
 			guardedDraw(g, () -> occlusion.paint(g));
 		}
 		return null;
+	}
+
+	/**
+	 * WHAT: How far from (x, y) the ground is still on screen, for rain that fills the view.
+	 * FUNCTION: Starting at the normal rain reach, looks one VIEW_RING_STEP further out each time along
+	 * VIEW_DIRECTIONS directions; while any spot on a ring is on screen, the reach grows to it. Stops at the first
+	 * ring with nothing on screen, or at MAX_RAIN_REACH.
+	 * WHY: On a big window with a long draw distance, a fixed circle of rain left an edge you could see (World #4).
+	 * PRE: Client thread, while rendering, after sightBox is set this frame; (x, y) are local units.
+	 * POST: Nothing changes.
+	 * RETURN: the reach in local units, at least the normal reach
+	 * THROWS: Nothing.
+	 */
+	private double viewReach(double x, double y)
+	{
+		double reach = ambience.spawnArea() * Weather.RAIN_REACH;
+		for (double ring = reach + VIEW_RING_STEP; ring <= MAX_RAIN_REACH; ring += VIEW_RING_STEP)
+		{
+			boolean seen = false;
+			for (int d = 0; d < VIEW_DIRECTIONS && !seen; d++)
+			{
+				double angle = Particles.FULL_CIRCLE * d / VIEW_DIRECTIONS;
+				seen = onScreen(x + Math.cos(angle) * ring, y + Math.sin(angle) * ring);
+			}
+			if (!seen)
+			{
+				break;
+			}
+			reach = ring;
+		}
+		return reach;
+	}
+
+	/**
+	 * WHAT: Whether a ground spot shows on screen.
+	 * FUNCTION: onScreen(x, y, 0).
+	 * WHY: viewReach() uses it to find the edge of the view, and rainShows() for where a drop lands.
+	 * PRE: Client thread, while rendering, after sightBox is set this frame; (x, y) are local units.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's on screen
+	 * THROWS: Nothing.
+	 */
+	private boolean onScreen(double x, double y)
+	{
+		return onScreen(x, y, 0);
+	}
+
+	/**
+	 * WHAT: Whether a spot some height above the ground shows on screen.
+	 * FUNCTION: Projects the spot height local units above the ground on this frame's floor and checks it against
+	 * sightBox; spots outside the scene never show.
+	 * WHY: Shared by onScreen() and rainShows().
+	 * PRE: Client thread, while rendering, after sightBox is set this frame; (x, y) and height are local units.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's on screen
+	 * THROWS: Nothing.
+	 */
+	private boolean onScreen(double x, double y, int height)
+	{
+		LocalPoint spot = new LocalPoint((int) x, (int) y, view);
+		if (!view.contains(spot))
+		{
+			return false;
+		}
+		Point at = Perspective.localToCanvas(client, spot, plane, height);
+		return at != null && sightBox.contains(at.getX(), at.getY());
+	}
+
+	/**
+	 * WHAT: Whether any of a raindrop landing at a spot shows on screen.
+	 * FUNCTION: True when the spot, or the spot RAIN_HIGH above it, is on screen.
+	 * WHY: A drop landing just below the screen still falls through it, so testing only where it lands left the bottom
+	 * of the screen thin.
+	 * PRE: Client thread, while rendering, after sightBox is set this frame; (x, y) are local units.
+	 * POST: Nothing changes.
+	 * RETURN: true when some of it shows
+	 * THROWS: Nothing.
+	 */
+	private boolean rainShows(double x, double y)
+	{
+		return onScreen(x, y) || onScreen(x, y, (int) Weather.RAIN_HIGH);
 	}
 
 	/**
@@ -2177,7 +2289,7 @@ class WorldOverlay extends Overlay
 				return edgeFade(away / ambience.spawnArea());
 			}
 			case RAIN:
-				return edgeFade(Math.hypot(p.x - hereX, p.y - hereY) / (ambience.spawnArea() * Weather.RAIN_REACH));
+				return edgeFade(Math.hypot(p.x - hereX, p.y - hereY) / weather.reach(ambience));
 			default:
 				return 1;
 		}
