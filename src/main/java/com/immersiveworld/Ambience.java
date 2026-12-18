@@ -429,6 +429,20 @@ class Ambience
 	}
 
 	/**
+	 * WHAT: Whether the ground here is snowy enough to snow on.
+	 * FUNCTION: The snow share against SNOW_SHARE.
+	 * WHY: Weather adds no rain over snowy ground, where the snowfall already falls.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when snowy
+	 * THROWS: Nothing.
+	 */
+	boolean isSnowy()
+	{
+		return snowShare >= SNOW_SHARE;
+	}
+
+	/**
 	 * WHAT: Sets how far the ambience reaches.
 	 * FUNCTION: Stores the scale; surveyRadius(), spawnArea(), area() and perFrame() follow it.
 	 * WHY: The Particle range setting, read once a tick by the plugin.

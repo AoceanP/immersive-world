@@ -35,7 +35,7 @@ import net.runelite.client.config.Units;
  * WHAT: Settings for Immersive World.
  * FUNCTION: The sections (each a @ConfigSection) group them:
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
- * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath and indoor dust;
+ * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath, indoor dust and rain;
  * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp and cave life, haunted dead trees;
  * 4. Look: particle density, range and quality, and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
@@ -409,6 +409,23 @@ public interface ImmersiveWorldConfig extends Config
 	@ConfigItem(keyName = "indoorDust", name = "Indoor dust", description = "Dust motes hang in the air indoors",
 		section = AMBIENCE_SECTION, position = 8)
 	default boolean indoorDust()
+	{
+		return true;
+	}
+
+	/**
+	 * WHAT: Whether weather fronts roll through.
+	 * FUNCTION: On by default. Each region has its own climate (Morytania gloomy, the desert dry, Karamja tropical,
+	 * the north cold); an hourly front brings drizzle or rain that builds and eases, the same for everyone there.
+	 * WHY: Weather that changes with the place makes walking somewhere feel like going somewhere.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show it
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "weather", name = "Weather",
+		description = "Drizzle and rain that change with the region", section = AMBIENCE_SECTION, position = 9)
+	default boolean weather()
 	{
 		return true;
 	}

@@ -88,6 +88,17 @@ spots, bars, whiskers or big scales), eyes, depth and size.
 `Scenery` adds glowing `SPORE` specks from objects named fungus, fungi, mushroom or toadstool, and warm specks of
 dust around its fires and torches. Drips, bats, fish, swimmers and rises fade at the range's edge like the weather.
 
+## Weather (1.8.0)
+
+`Weather.Region` boxes give each part of the surface a `Climate` (first match wins; elsewhere below y 4160 is
+temperate; other realms have none). A front lasts an hour of the wall clock (offset 97 s per region) in six 600 s
+spells. The front number and the region's place go through the SplitMix64 finaliser to fractions that pick, by the
+climate's weights, whether the front is wet and its peak (drizzle or rain); its spells follow 1, 2, 2, 2, 2, 1,
+capped at the peak, so every client agrees with no network. Off, underground, in an instance or over snowy ground,
+it's dry. Skies fade out then in over 40 s each, and snap after a reset. Drizzle drops 220 and rain 600 a second per
+square range unit (times density, strength and a gust), evenly within 1.4 times the spawn area, thinning from halfway,
+never on a roofed tile, as a `RAIN` streak and then a splash ring that rests 0.3 s. Weather stops at 55% of the limit.
+
 ## Hiding behind things (1.4.1; real shapes 1.6.1)
 
 The overlay paints over the finished scene, so `Occlusion` decides what an effect is behind. Each frame it keeps
@@ -199,13 +210,14 @@ seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
 | `Caves.java` | Knows whether you're underground; spawns drips, bats, fish and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
 | `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name (bare "Tree"s by shape); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
+| `Weather.java` | Regions, climates and the hourly fronts; fades between skies; spawns rain around you, off roofed tiles. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |
 | `Occlusion.java` | Screen shapes each frame of walls, decorations and objects (your floor and the drawn floors above), raised ground, docks and boats; tests effects against their real model or tile surface (one distance for boats); outlines them for Show occluders. |
 | `Glow.java` | Bakes one soft picture per colour (puff or white-hot light), up to 128 cached, and stretches it over each particle. |
 | `SurfaceGridOverlay.java`, `SurfaceInfoOverlay.java` | The debug grid and the info box. |
 | `ImmersiveWorldPlugin.java` | Events, resets, the `::surface` sample command, `safely()`. |
-| `ImmersiveWorldConfig.java` | Footsteps, Ambience, Living world, Look (with `Quality`) and Debug sections. |
+| `ImmersiveWorldConfig.java` | Footsteps, Ambience, Weather, Living world, Look (with `Quality`) and Debug sections. |
 | `Particles.java`, `Motion.java`, `Checks.java` | Shared engine, copied from the other Immersive plugins; Particles gains ground and living-world kinds, wander(), leaper() and swimmer(). |
 
 ## Checks before push

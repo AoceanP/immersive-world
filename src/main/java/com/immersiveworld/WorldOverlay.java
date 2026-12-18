@@ -59,7 +59,8 @@ import org.slf4j.LoggerFactory;
  * FUNCTION: Each frame, render():
  * 1. works out how much real time passed;
  * 2. lets Footsteps play this frame's steps, Ambience add this frame's weather and breath, Caves add drips, bats,
- *    mist and pool fish underground, and Scenery add its leaves, smoke, mist, spores and torch dust;
+ *    mist and pool fish underground, Weather add rain, and Scenery add its leaves, smoke, mist, spores and torch
+ *    dust;
  * 3. moves the particles and ages the marks;
  * 4. gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), then lays each mark flat on
  *    the ground in perspective and draws each particle in its kind's style, skipping anything hidden behind them.
@@ -506,12 +507,23 @@ class WorldOverlay extends Overlay
 	/** How tall you are when the game doesn't say, in local units. */
 	private static final int DEFAULT_HEIGHT = 200;
 
+	// Weather: rain.
+	/** A raindrop's streak runs back along its path this many seconds, at this width and strength. */
+	private static final double RAIN_STREAK_SECONDS = 0.045;
+	private static final float RAIN_LINE = 1.2f;
+	private static final double RAIN_ALPHA = 0.5;
+	/** A streak shorter than this many pixels is too short to shade along. */
+	private static final double RAIN_MIN_PIXELS = 0.5;
+	/** A raindrop's splash ring is this part of a drip's. */
+	private static final double RAIN_RING_SIZE = 0.45;
+
 	private final Client client;
 	private final ImmersiveWorldConfig config;
 	private final Footsteps footsteps;
 	private final Ambience ambience;
 	private final Scenery scenery;
 	private final Caves caves;
+	private final Weather weather;
 	private final Particles particles = new Particles(PARTICLE_SEED);
 	private final Marks marks = new Marks();
 	private final Ambience.Switches ambienceSwitches = new Ambience.Switches();
@@ -547,7 +559,7 @@ class WorldOverlay extends Overlay
 	 */
 	@Inject
 	WorldOverlay(Client client, ImmersiveWorldConfig config, Footsteps footsteps, Ambience ambience,
-		Scenery scenery, Caves caves)
+		Scenery scenery, Caves caves, Weather weather)
 	{
 		this.client = client;
 		this.config = config;
@@ -555,6 +567,7 @@ class WorldOverlay extends Overlay
 		this.ambience = ambience;
 		this.scenery = scenery;
 		this.caves = caves;
+		this.weather = weather;
 		this.occlusion = new Occlusion(client);
 		setPosition(OverlayPosition.DYNAMIC);
 		setLayer(OverlayLayer.ABOVE_SCENE);
@@ -580,7 +593,8 @@ class WorldOverlay extends Overlay
 	 * WHAT: Draws one frame.
 	 * FUNCTION:
 	 * 1. Works out dt from the last frame.
-	 * 2. Plays footsteps, then spawns ambience, breath, caves and scenery around you (around your boat when sailing).
+	 * 2. Plays footsteps, then spawns ambience, breath, caves, weather and scenery around you (around your boat when
+	 *    sailing).
 	 * 3. Moves particles and ages marks.
 	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach,
 	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped. With Show
@@ -633,6 +647,7 @@ class WorldOverlay extends Overlay
 				dt, amount);
 			caves.spawn(particles, config.caveLife(), ambience, here.getX(), here.getY(), dt, amount);
 		});
+		guardedDraw(g, () -> weather.frame(particles, ambience, here.getX(), here.getY(), dt, amount));
 		guardedDraw(g, () ->
 		{
 			scenerySwitches.leaves = config.fallingLeaves();
@@ -920,7 +935,8 @@ class WorldOverlay extends Overlay
 	 *   leaves the water and where it lands;
 	 * - SWIMMER: a dark fish shape under the water, its tail swinging (a glowfish's spots still glow);
 	 * - RISE: two rings spreading where a fish took a fly, with a dimple at first;
-	 * - GHOSTLIGHT: a will-o'-wisp, a pulsing pale glow with a flame tip that bobs as it drifts.
+	 * - GHOSTLIGHT: a will-o'-wisp, a pulsing pale glow with a flame tip that bobs as it drifts;
+	 * - RAIN: a thin streak along its fall, then a splash ring.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -1000,6 +1016,9 @@ class WorldOverlay extends Overlay
 				break;
 			case GHOSTLIGHT:
 				drawGhostlight(g, p, x, y, rgb, swell(life) * edge);
+				break;
+			case RAIN:
+				drawRain(g, p, at, edge);
 				break;
 			case SPORE:
 				light(g, x, y, p.size * SPORE_GLOW, rgb, alpha * SPORE_GLOW_ALPHA);
@@ -1345,6 +1364,39 @@ class WorldOverlay extends Overlay
 		g.setStroke(new BasicStroke(DRIP_LINE));
 		g.setColor(colour(rgb, alpha * SPLASH_RING_ALPHA * (1 - ring)));
 		g.draw(new Ellipse2D.Double(x - radius, y - tall, radius * 2, tall * 2));
+	}
+
+	/**
+	 * WHAT: Draws a raindrop: a streak while it falls, then a splash where it lands.
+	 * FUNCTION: While in the air, a RAIN_LINE line from where it was RAIN_STREAK_SECONDS ago to where it is, clear
+	 * at the old end and RAIN_ALPHA strong at the drop. Once landed, a ripple() ring RAIN_RING_SIZE of a drip's,
+	 * grown or shrunk by lensScale(), over Weather.SPLASH_SECONDS.
+	 * WHY: A thin streak reads as fast rain; the rings are what make the ground look wet.
+	 * PRE: Client thread, while rendering; at is the drop's spot on screen; alpha is its edge fade.
+	 * POST: The drop is drawn; guardedDraw() puts back the paint and stroke.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawRain(Graphics2D g, Particles.Particle p, Point at, double alpha)
+	{
+		double x = at.getX();
+		double y = at.getY();
+		if (p.z > 0)
+		{
+			Point tail = project(p.x - p.vx * RAIN_STREAK_SECONDS, p.y - p.vy * RAIN_STREAK_SECONDS,
+				p.z - p.vz * RAIN_STREAK_SECONDS);
+			if (tail == null || Math.hypot(x - tail.getX(), y - tail.getY()) < RAIN_MIN_PIXELS)
+			{
+				return;
+			}
+			g.setStroke(new BasicStroke(RAIN_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.setPaint(new GradientPaint((float) tail.getX(), (float) tail.getY(), colour(p.rgb, 0), (float) x,
+				(float) y, colour(p.rgb, RAIN_ALPHA * alpha)));
+			g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
+			return;
+		}
+		double time = Motion.clamp((p.age - (p.life - Weather.SPLASH_SECONDS)) / Weather.SPLASH_SECONDS);
+		ripple(g, x, y, time, RAIN_RING_SIZE * lensScale(pixelsPerUnit(p.x, p.y, p.z, at)), p.rgb, alpha);
 	}
 
 	/**
@@ -2069,8 +2121,8 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: Whether a kind's look is tuned in pixels rather than local units.
-	 * FUNCTION: False for the puffs (already sized in local units) and wisps (drawn between two projected spots);
-	 * true for everything else. Kinds that answer false are drawn at their projected spot, unscaled, so don't
+	 * FUNCTION: False for the puffs (already sized in local units), and wisps and rain (drawn between two projected
+	 * spots); true for everything else. Kinds that answer false are drawn at their projected spot, unscaled, so don't
 	 * flip one without changing how it's drawn.
 	 * WHY: Only pixel-tuned kinds need Lens to grow and shrink them.
 	 * PRE: None.
@@ -2088,6 +2140,7 @@ class WorldOverlay extends Overlay
 			case MIST:
 			case BREATH:
 			case WISP:
+			case RAIN:
 				return false;
 			default:
 				return true;
@@ -2097,8 +2150,9 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: How much a particle fades near the edge of the Particle range.
 	 * FUNCTION: For things spread around you (flakes, wisps, motes, butterflies, drips, bats, fish, swimmers and
-	 * rises), takes its distance from you along x or y, whichever is further, as a part of Ambience.spawnArea(), and
-	 * passes it to edgeFade(double). Other kinds don't fade.
+	 * rises), takes its distance from you along x or y, whichever is further, as a part of Ambience.spawnArea(),
+	 * and passes it to edgeFade(double); rain, which falls in a circle, fades by its straight distance as a part of
+	 * Weather's reach. Other kinds don't fade.
 	 * WHY: Weather fills a square around you; fading it out towards the edge hides the square's rim.
 	 * PRE: Client thread, while rendering, after render() noted where you stand.
 	 * POST: Nothing changes.
@@ -2122,6 +2176,8 @@ class WorldOverlay extends Overlay
 				double away = Math.max(Math.abs(p.x - hereX), Math.abs(p.y - hereY));
 				return edgeFade(away / ambience.spawnArea());
 			}
+			case RAIN:
+				return edgeFade(Math.hypot(p.x - hereX, p.y - hereY) / (ambience.spawnArea() * Weather.RAIN_REACH));
 			default:
 				return 1;
 		}

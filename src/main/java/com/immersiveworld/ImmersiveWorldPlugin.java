@@ -25,6 +25,7 @@
 package com.immersiveworld;
 
 import com.google.inject.Provides;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
 import javax.inject.Inject;
@@ -65,11 +66,11 @@ import org.slf4j.LoggerFactory;
  */
 @PluginDescriptor(
 	name = "Immersive World",
-	description = "Visual only: the ground reacts to you, the weather follows the ground, and the world comes alive",
+	description = "Visual only: the ground reacts to you, rain changes by region, and the world comes alive",
 	tags =
 	{
 		"immersive", "world", "ground", "footsteps", "footprints", "snow", "sand", "water", "weather", "leaves",
-		"visual"
+		"rain", "visual"
 	}
 )
 public class ImmersiveWorldPlugin extends Plugin
@@ -101,6 +102,8 @@ public class ImmersiveWorldPlugin extends Plugin
 	private Scenery scenery;
 	@Inject
 	private Caves caves;
+	@Inject
+	private Weather weather;
 
 	/** Each floor mix already logged, so walking back and forth doesn't repeat it. */
 	private final Set<String> seen = new HashSet<>();
@@ -158,8 +161,8 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: Clears every effect, cache and survey.
-	 * FUNCTION: Resets the ground cache, the overlay, the walkers, the ambience, the scenery and the caves, and
-	 * forgets logged floors.
+	 * FUNCTION: Resets the ground cache, the overlay, the walkers, the ambience, the scenery, the caves and the
+	 * weather, and forgets logged floors.
 	 * WHY: Shared by start, stop and area changes.
 	 * PRE: Client thread, or before the plugin draws.
 	 * POST: Everything starts fresh; with arriving, your next position plays an arrival.
@@ -174,6 +177,7 @@ public class ImmersiveWorldPlugin extends Plugin
 		ambience.clear();
 		scenery.clear();
 		caves.clear();
+		weather.clear();
 		seen.clear();
 	}
 
@@ -230,11 +234,12 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * FUNCTION: Finds your scene tile (the boat's, when you're sailing) and passes the Particle range, kept within its
 	 * limits in case the saved value was edited by hand, to Ambience and Scenery. Then Ambience.refresh() counts the
 	 * ground around it and Scenery.refresh() finds the trees, dead trees, fires, fountains and fungus. Caves learns
-	 * whether your world spot is underground and, while you are, keeps the pools for fish. With the debug grid on, the
-	 * tile under you is logged once per new floor mix.
-	 * WHY: Once a tick is plenty for the ambience and scenery; the ground and objects rarely change.
+	 * whether your world spot is underground and, while you are, keeps the pools for fish. Weather picks the sky for
+	 * your region (clear underground and in instances, and at once when Weather is off) and notes the roofs nearby.
+	 * With the debug grid on, the tile under you is logged once per new floor mix.
+	 * WHY: Once a tick is plenty for the ambience, scenery and weather; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
-	 * POST: The ambience and scenery surveys are fresh, and so is the pool survey while Cave life is on underground.
+	 * POST: The ambience, scenery and weather surveys are fresh, and the pool survey while Cave life is on underground.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing; see safely().
 	 */
@@ -251,6 +256,7 @@ public class ImmersiveWorldPlugin extends Plugin
 				ambience.clear();
 				scenery.clear();
 				caves.clear();
+				weather.clear();
 				return;
 			}
 			int percent = Math.max(ImmersiveWorldConfig.MIN_RANGE,
@@ -266,6 +272,13 @@ public class ImmersiveWorldPlugin extends Plugin
 			{
 				caves.survey(ambience.getWater());
 			}
+			if (!config.weather())
+			{
+				weather.clear();
+			}
+			weather.plan(world == null || view.isInstance() || caves.isUnderground() || !config.weather()
+				? Weather.Sky.CLEAR : Weather.forecast(world.getX(), world.getY(), Instant.now().getEpochSecond()));
+			weather.refresh(view, here.getSceneX(), here.getSceneY(), ambience.spawnArea() * Weather.RAIN_REACH);
 			if (config.surfaceGrid())
 			{
 				Ground.Reading reading = ground.read(view, here.getSceneX(), here.getSceneY());

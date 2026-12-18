@@ -1,6 +1,6 @@
 # Immersive World
 
-In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. Drizzle and rain roll through each region, so Morytania is often damp, Karamja gets tropical downpours and the desert stays dry. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
@@ -35,6 +35,14 @@ The plugin looks at the ground around you every game tick and picks the weather 
 - **Falling ash:** near a lot of lava, grey ash drifts down.
 - **Cold breath:** on snowy ground your breath puffs out in front of you every few seconds.
 - **Indoor dust:** inside buildings, tiny specks of dust hang in the air, staying under the roof.
+
+## Weather
+
+Each part of the world has its own climate, and a new weather front rolls in every hour. Morytania and the Wilderness are often wet, Karamja and its neighbours get tropical downpours, Tirannwn has lots of drizzle, the Fremennik Province is cold and wet (dry over snowy ground), Varlamore is warm and mostly clear, and the desert stays dry. A wet front starts as drizzle, builds to rain and eases off again. Everyone in the same region sees the same sky, because it comes from the clock rather than from chance on your computer.
+
+- **Rain:** thin streaks fall at a slant with the wind in a soft circle around you and leave splash rings where they land. It comes in gusts and never falls under a roof. Drizzle is lighter and slower.
+
+Weather fades in and out over about forty seconds. After a teleport you arrive in whatever weather is there. Caves, dungeons and instances stay dry.
 
 ## Living world
 
@@ -71,7 +79,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 ## Settings
 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
-- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on)
+- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust, Weather (all on)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life, Haunted dead trees (all on)
 - **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 200%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles), Show occluders (off)
