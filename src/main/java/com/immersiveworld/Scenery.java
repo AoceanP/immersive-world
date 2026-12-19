@@ -92,6 +92,11 @@ class Scenery
 	static final double CANOPY_LOW = 0.6;
 	/** How far from the trunk a leaf may start, either way on each axis, in local units. */
 	static final double CANOPY_REACH = 110;
+	/** Rain drips per second for each living tree at full wetness, and the most per second in all. */
+	static final double DRIPS_PER_TREE = 0.5;
+	static final double TREE_DRIP_MAX_RATE = 12;
+	/** Tree drips fall from this part of the tree's height. */
+	static final double TREE_DRIP_HEIGHT = 0.7;
 	/** Leaf fall speed range, in local units per second. */
 	static final double LEAF_FALL_SLOW = 35;
 	static final double LEAF_FALL_FAST = 55;
@@ -347,6 +352,7 @@ class Scenery
 	private double range = 1;
 	// Spawn timers: part-particles carried from frame to frame, so slow rates still add up.
 	private double leafDue;
+	private double treeDripDue;
 	private double smokeDue;
 	private double sparkDue;
 	private double mistDue;
@@ -392,6 +398,8 @@ class Scenery
 		boolean spores;
 		/** Dust in torch light; the overlay sets it only underground with Cave life on. */
 		boolean torchDust;
+		/** How wet the ground is, 0 to 1, from Weather; trees drip as wet as it is. */
+		double wet;
 	}
 
 	/**
@@ -509,6 +517,7 @@ class Scenery
 	{
 		set(new ArrayList<>());
 		leafDue = 0;
+		treeDripDue = 0;
 		smokeDue = 0;
 		sparkDue = 0;
 		mistDue = 0;
@@ -980,6 +989,7 @@ class Scenery
 	 * and makes a particle for each whole one, up to perFrame(), from a random spot:
 	 * - leaves: start in the canopy and fall slowly, swaying and tumbling;
 	 * - dead trees (see haunt()): wisps wander round the trunk, a few dry leaves fall and grave mist hugs the ground;
+	 * - rain drips: while the ground is wet, drips fall from living trees' canopies, as many as it's wet;
 	 * - smoke: soft grey puffs rise from the flame and spread, with sparks shooting up between them;
 	 * - mist: pale puffs hang around the fountain while droplets spatter down;
 	 * - spores: glowing green specks rise from fungus (only when the spores switch is on);
@@ -997,6 +1007,8 @@ class Scenery
 		Checks.notNull(on, "on");
 		double step = dt > 0 ? Math.min(dt, Particles.MAX_STEP) : 0;
 		leafDue = due(leafDue, on.leaves, trees, LEAVES_PER_TREE, LEAF_MAX_RATE, amount * step);
+		treeDripDue = due(treeDripDue, on.wet > 0, trees, DRIPS_PER_TREE, TREE_DRIP_MAX_RATE,
+			amount * step * on.wet);
 		smokeDue = due(smokeDue, on.smoke, fires, SMOKE_PER_FIRE, SMOKE_MAX_RATE, amount * step);
 		sparkDue = due(sparkDue, on.smoke, fires, SPARKS_PER_FIRE, SPARK_MAX_RATE, amount * step);
 		mistDue = due(mistDue, on.mist, fountains, MIST_PER_FOUNTAIN, MIST_MAX_RATE, amount * step);
@@ -1018,6 +1030,14 @@ class Scenery
 			leaf(particles, pick(particles, trees));
 		}
 		haunt(particles, most);
+		for (int i = 0; treeDripDue >= 1 && i < most; i++, treeDripDue--)
+		{
+			Spot tree = pick(particles, trees);
+			double z = tree.top * TREE_DRIP_HEIGHT;
+			particles.drift(Particles.Kind.DRIP, tree.x + near(particles, CANOPY_REACH),
+				tree.y + near(particles, CANOPY_REACH), z, 0, 0, -Caves.DRIP_FALL_SPEED,
+				z / Caves.DRIP_FALL_SPEED + Caves.DRIP_RING_SECONDS, Caves.DRIP_SIZE, Weather.RAIN_COLOUR);
+		}
 		for (int i = 0; smokeDue >= 1 && i < most; i++, smokeDue--)
 		{
 			Spot fire = pick(particles, fires);

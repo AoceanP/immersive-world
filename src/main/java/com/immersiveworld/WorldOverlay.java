@@ -527,6 +527,26 @@ class WorldOverlay extends Overlay
 	private static final double RAIN_MIN_PIXELS = 0.5;
 	/** A raindrop's splash ring is this part of a drip's. */
 	private static final double RAIN_RING_SIZE = 0.45;
+	/** Splash crowns, from Medium quality up: this many droplets hop this many pixels out and up, this big. */
+	private static final int CROWN_DROPS = 3;
+	private static final double CROWN_REACH = 5;
+	private static final double CROWN_HOP = 4;
+	private static final double CROWN_DOT = 0.9;
+	/** Rain on water rings this many times wider than a splash, with a fainter second ring starting this far in. */
+	private static final double POOL_RING_GROW = 1.8;
+	private static final double POOL_RING_LAG = 0.35;
+	private static final double POOL_INNER_ALPHA = 0.6;
+
+	// Weather: puddles.
+	/** A puddle's dark water, and the sky's pale sheen on it, this share of its size and nudged this far back. */
+	private static final int PUDDLE_COLOUR = 0x2B353E;
+	private static final double PUDDLE_ALPHA = 0.3;
+	private static final int SHEEN_COLOUR = 0xA9B8C6;
+	private static final double SHEEN_ALPHA = 0.16;
+	private static final double SHEEN_SIZE = 0.6;
+	private static final double SHEEN_SHIFT = 0.2;
+	/** Points around a puddle's oval. */
+	private static final int PUDDLE_POINTS = 16;
 
 	private final Client client;
 	private final ImmersiveWorldConfig config;
@@ -535,6 +555,8 @@ class WorldOverlay extends Overlay
 	private final Scenery scenery;
 	private final Caves caves;
 	private final Weather weather;
+	/** Says when you're somewhere PvP is possible, where the sky tint is capped. */
+	private final PvpGuard pvpGuard;
 	private final Particles particles = new Particles(PARTICLE_SEED);
 	private final Marks marks = new Marks();
 	private final Ambience.Switches ambienceSwitches = new Ambience.Switches();
@@ -574,7 +596,7 @@ class WorldOverlay extends Overlay
 	 */
 	@Inject
 	WorldOverlay(Client client, ImmersiveWorldConfig config, Footsteps footsteps, Ambience ambience,
-		Scenery scenery, Caves caves, Weather weather)
+		Scenery scenery, Caves caves, Weather weather, PvpGuard pvpGuard)
 	{
 		this.client = client;
 		this.config = config;
@@ -583,6 +605,7 @@ class WorldOverlay extends Overlay
 		this.scenery = scenery;
 		this.caves = caves;
 		this.weather = weather;
+		this.pvpGuard = pvpGuard;
 		this.occlusion = new Occlusion(client);
 		setPosition(OverlayPosition.DYNAMIC);
 		setLayer(OverlayLayer.ABOVE_SCENE);
@@ -614,8 +637,8 @@ class WorldOverlay extends Overlay
 	 * 3. Moves particles and ages marks.
 	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach
 	 *    (or the rain's while it rains, at most Occlusion.MAX_OCCLUDER_RADIUS),
-	 *    then draws marks, then particles, each through guardedDraw(); anything behind them is skipped. With Show
-	 *    occluders on, outlines what was gathered on top.
+	 *    then draws the sky tint and puddles (drawVeil(), drawPuddles()), marks, then particles, each through
+	 *    guardedDraw(); anything behind them is skipped. With Show occluders on, outlines what was gathered on top.
 	 * The Particle quality sets the particle limit and how much is drawn.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
@@ -684,18 +707,19 @@ class WorldOverlay extends Overlay
 			scenerySwitches.mist = config.fountainMist();
 			scenerySwitches.spores = config.caveLife() && caves.isUnderground();
 			scenerySwitches.torchDust = scenerySwitches.spores;
+			scenerySwitches.wet = weather.wetness();
 			scenery.spawn(particles, scenerySwitches, dt, amount);
 		});
 		guardedDraw(g, () -> particles.update(dt));
 		guardedDraw(g, () -> marks.update(dt));
 		boolean outlines = config.showOccluders();
-		if (!outlines && particles.getLive().isEmpty() && marks.getLive().isEmpty())
+		if (!outlines && particles.getLive().isEmpty() && marks.getLive().isEmpty() && !weather.showing())
 		{
 			return null;
 		}
 		int reach = weather.isRaining() && !ambience.isSnowy()
 			? Math.max(scenery.radius(), (int) Math.ceil(weather.reach(ambience) / Ground.TILE_SIZE))
-			: scenery.radius();
+			: Math.max(scenery.radius(), weather.showing() ? Weather.PUDDLE_TILES + 1 : 0);
 		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), reach));
 		double yaw = cameraAngle(client.getCameraYaw());
 		yawCos = Math.cos(yaw);
@@ -703,6 +727,8 @@ class WorldOverlay extends Overlay
 		hereX = here.getX();
 		hereY = here.getY();
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		guardedDraw(g, () -> drawVeil(g));
+		guardedDraw(g, () -> drawPuddles(g));
 		for (Marks.Mark mark : marks.getLive())
 		{
 			guardedDraw(g, () -> drawMark(g, mark));
@@ -1048,7 +1074,8 @@ class WorldOverlay extends Overlay
 	 * - SWIMMER: a dark fish shape under the water, its tail swinging (a glowfish's spots still glow);
 	 * - RISE: two rings spreading where a fish took a fly, with a dimple at first;
 	 * - GHOSTLIGHT: a will-o'-wisp, a pulsing pale glow with a flame tip that bobs as it drifts;
-	 * - RAIN: a thin streak along its fall, then a splash ring.
+	 * - RAIN: a thin streak along its fall, then a splash ring with a crown from MEDIUM quality up;
+	 * - POOL_RAIN: a streak, then two rings spreading on the water.
 	 * A particle behind a wall or object isn't drawn.
 	 * WHY: Each kind has its own look, so snow never looks like dust.
 	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame.
@@ -1130,6 +1157,7 @@ class WorldOverlay extends Overlay
 				drawGhostlight(g, p, x, y, rgb, swell(life) * edge);
 				break;
 			case RAIN:
+			case POOL_RAIN:
 				drawRain(g, p, at, edge);
 				break;
 			case SPORE:
@@ -1480,10 +1508,13 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: Draws a raindrop: a streak while it falls, then a splash where it lands.
-	 * FUNCTION: While in the air, a RAIN_LINE line from where it was RAIN_STREAK_SECONDS ago to where it is, clear
-	 * at the old end and RAIN_ALPHA strong at the drop. Once landed, a ripple() ring RAIN_RING_SIZE of a drip's,
-	 * grown or shrunk by lensScale(), over Weather.SPLASH_SECONDS.
-	 * WHY: A thin streak reads as fast rain; the rings are what make the ground look wet.
+	 * FUNCTION: While in the air, a line RAIN_LINE wide from where it was RAIN_STREAK_SECONDS ago to where it is,
+	 * both times its size so drops vary, clear at the old end and RAIN_ALPHA strong at the drop. Once landed, grown or
+	 * shrunk by lensScale(): RAIN makes a ripple() ring RAIN_RING_SIZE of a drip's over Weather.SPLASH_SECONDS, and
+	 * from MEDIUM quality up a crown of CROWN_DROPS droplets that hop out on a parabola; POOL_RAIN makes a ring
+	 * POOL_RING_GROW wider over Weather.POOL_SECONDS, and a fainter one after POOL_RING_LAG of it.
+	 * WHY: A thin streak reads as fast rain; the rings and crowns are what make the ground look wet, and rings on
+	 * water look like rain on water.
 	 * PRE: Client thread, while rendering; at is the drop's spot on screen; alpha is its edge fade.
 	 * POST: The drop is drawn; guardedDraw() puts back the paint and stroke.
 	 * RETURN: Nothing.
@@ -1495,20 +1526,129 @@ class WorldOverlay extends Overlay
 		double y = at.getY();
 		if (p.z > 0)
 		{
-			Point tail = project(p.x - p.vx * RAIN_STREAK_SECONDS, p.y - p.vy * RAIN_STREAK_SECONDS,
-				p.z - p.vz * RAIN_STREAK_SECONDS);
+			double streak = RAIN_STREAK_SECONDS * p.size;
+			Point tail = project(p.x - p.vx * streak, p.y - p.vy * streak, p.z - p.vz * streak);
 			if (tail == null || Math.hypot(x - tail.getX(), y - tail.getY()) < RAIN_MIN_PIXELS)
 			{
 				return;
 			}
-			g.setStroke(new BasicStroke(RAIN_LINE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.setStroke(new BasicStroke(RAIN_LINE * p.size, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 			g.setPaint(new GradientPaint((float) tail.getX(), (float) tail.getY(), colour(p.rgb, 0), (float) x,
 				(float) y, colour(p.rgb, RAIN_ALPHA * alpha)));
 			g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
 			return;
 		}
-		double time = Motion.clamp((p.age - (p.life - Weather.SPLASH_SECONDS)) / Weather.SPLASH_SECONDS);
-		ripple(g, x, y, time, RAIN_RING_SIZE * lensScale(pixelsPerUnit(p.x, p.y, p.z, at)), p.rgb, alpha);
+		boolean pool = p.kind == Particles.Kind.POOL_RAIN;
+		double splash = pool ? Weather.POOL_SECONDS : Weather.SPLASH_SECONDS;
+		double time = Motion.clamp((p.age - (p.life - splash)) / splash);
+		double lens = lensScale(pixelsPerUnit(p.x, p.y, p.z, at));
+		if (pool)
+		{
+			double size = RAIN_RING_SIZE * POOL_RING_GROW * lens;
+			ripple(g, x, y, time, size, p.rgb, alpha);
+			if (time > POOL_RING_LAG)
+			{
+				ripple(g, x, y, (time - POOL_RING_LAG) / (1 - POOL_RING_LAG), size, p.rgb, alpha * POOL_INNER_ALPHA);
+			}
+			return;
+		}
+		ripple(g, x, y, time, RAIN_RING_SIZE * lens, p.rgb, alpha);
+		if (!quality.glow)
+		{
+			return;
+		}
+		double hop = Particles.PARABOLA_PEAK * time * (1 - time);
+		g.setColor(colour(p.rgb, RAIN_ALPHA * alpha * (1 - time)));
+		for (int i = 0; i < CROWN_DROPS; i++)
+		{
+			double angle = p.phase + i * Particles.FULL_CIRCLE / CROWN_DROPS;
+			double out = CROWN_REACH * time * lens;
+			g.fill(circle(x + Math.cos(angle) * out, y + Math.sin(angle) * out * SHADOW_FLAT - CROWN_HOP * hop * lens,
+				CROWN_DOT * lens));
+		}
+	}
+
+	/**
+	 * WHAT: Tints the sky while rain falls, with a paler far curtain of rain haze.
+	 * FUNCTION: With Sky tint on while rain falls (not over snow, where none does), takes Weather.veil() (halved on a
+	 * roofed tile, capped in a PvP area) and fills the game's view with a top-to-bottom gradient: the sky's colour at
+	 * that strength at the top, Weather.CURTAIN_COLOUR at Weather.CURTAIN_SHARE of it at Weather.CURTAIN_STOP down,
+	 * and the sky's colour at Weather.VEIL_BOTTOM_SHARE of it at the bottom.
+	 * WHY: Rain under a bright sky looks pasted on; a darker sky with haze in the distance makes it feel like weather.
+	 * PRE: Client thread, while rendering; hereX and hereY are this frame's.
+	 * POST: The view may be tinted; guardedDraw() puts back the paint.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawVeil(Graphics2D g)
+	{
+		if (!config.skyTint() || !weather.isRaining() || ambience.isSnowy())
+		{
+			return;
+		}
+		double top = weather.veil(weather.sheltered(hereX, hereY), pvpGuard.inPvpArea());
+		int width = client.getViewportWidth();
+		int height = client.getViewportHeight();
+		if (top <= 0 || width <= 0 || height <= 0)
+		{
+			return;
+		}
+		int left = client.getViewportXOffset();
+		int upper = client.getViewportYOffset();
+		float[] stops =
+		{
+			0f, Weather.CURTAIN_STOP, 1f
+		};
+		Color[] colours =
+		{
+			colour(weather.veilColour(), top), colour(Weather.CURTAIN_COLOUR, top * Weather.CURTAIN_SHARE),
+			colour(weather.veilColour(), top * Weather.VEIL_BOTTOM_SHARE)
+		};
+		g.setPaint(new LinearGradientPaint(left, upper, left, upper + height, stops, colours));
+		g.fillRect(left, upper, width, height);
+	}
+
+	/**
+	 * WHAT: Draws the puddles near you while the ground is wet.
+	 * FUNCTION: Each of Weather.getPuddles() at Weather.puddleFill() of its size, unless something stands in front
+	 * of its middle: a dark oval of water PUDDLE_ALPHA strong, and a smaller pale sheen of the sky SHEEN_SIZE of it,
+	 * nudged north-west by SHEEN_SHIFT so every sheen catches the light the same way, both faded by the wetness. None
+	 * in PvP areas, so nothing is ever painted over another player.
+	 * WHY: Puddles that fill in the rain and dry after make the weather linger on the ground.
+	 * PRE: Client thread, while rendering, after the occluders are gathered.
+	 * POST: Puddles may be drawn; guardedDraw() puts back the paint.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void drawPuddles(Graphics2D g)
+	{
+		double wet = weather.wetness();
+		if (wet <= 0 || pvpGuard.inPvpArea())
+		{
+			return;
+		}
+		double fill = Weather.puddleFill(wet);
+		for (double[] puddle : weather.getPuddles())
+		{
+			Point centre = project(puddle[0], puddle[1], 0);
+			if (centre == null || occlusion.hides(puddle[0], puddle[1], centre.getX(), centre.getY()))
+			{
+				continue;
+			}
+			Path2D water = groundOval(puddle[0], puddle[1], puddle[2] * fill, puddle[3] * fill, puddle[4],
+				PUDDLE_POINTS);
+			double back = puddle[2] * fill * SHEEN_SHIFT;
+			Path2D sheen = groundOval(puddle[0] - back, puddle[1] + back, puddle[2] * fill * SHEEN_SIZE,
+				puddle[3] * fill * SHEEN_SIZE, puddle[4], PUDDLE_POINTS);
+			if (water == null || sheen == null)
+			{
+				continue;
+			}
+			g.setColor(colour(PUDDLE_COLOUR, PUDDLE_ALPHA * wet));
+			g.fill(water);
+			g.setColor(colour(SHEEN_COLOUR, SHEEN_ALPHA * wet));
+			g.fill(sheen);
+		}
 	}
 
 	/**
@@ -2253,6 +2393,7 @@ class WorldOverlay extends Overlay
 			case BREATH:
 			case WISP:
 			case RAIN:
+			case POOL_RAIN:
 				return false;
 			default:
 				return true;
@@ -2289,6 +2430,7 @@ class WorldOverlay extends Overlay
 				return edgeFade(away / ambience.spawnArea());
 			}
 			case RAIN:
+			case POOL_RAIN:
 				return edgeFade(Math.hypot(p.x - hereX, p.y - hereY) / weather.reach(ambience));
 			default:
 				return 1;

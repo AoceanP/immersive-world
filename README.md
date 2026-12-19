@@ -42,7 +42,9 @@ Weather is off by default for now while it's being built out. Turn it on under A
 
 Each part of the world has its own climate, and a new weather front rolls in every hour. Morytania and the Wilderness are often wet, Karamja and its neighbours get tropical downpours, Tirannwn has lots of drizzle, the Fremennik Province is cold and wet (dry over snowy ground), Varlamore is warm and mostly clear, and the desert stays dry. A wet front starts as drizzle, builds to rain and eases off again. Everyone in the same region sees the same sky, because it comes from the clock rather than from chance on your computer.
 
-- **Rain:** thin streaks fall at a slant with the wind across everything you can see (up to 32 tiles away) and leave splash rings where they land. It comes in gusts and never falls under a roof. Drizzle is lighter and slower.
+- **Rain:** thin streaks of different sizes fall at a slant with the wind across everything you can see (up to 32 tiles away), sweeping through in heavier sheets as it gusts. Each lands with a splash ring and, on Medium quality and up, a little crown of droplets. On water and puddles near you it makes rings instead. It never falls under a roof. Drizzle is lighter and slower.
+- **Sky tint:** the sky darkens while it rains, with paler rain haze in the distance. It's lighter under a roof and always kept faint in PvP areas, so it never hides anyone, and it doesn't show over snow, where no rain falls. Turn it off with **Sky tint** under Ambience.
+- **Wet ground:** the longer it rains, the wetter the ground gets. Puddles fill on dirt paths and stone, trees drip from their leaves and roofs drip along their edges. They carry on for a few minutes after the rain stops while everything dries. The puddles sit in the same places for everyone.
 
 Weather fades in and out over about forty seconds. After a teleport you arrive in whatever weather is there. Caves, dungeons and instances stay dry.
 
@@ -81,7 +83,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 ## Settings
 
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
-- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out)
+- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out), Sky tint (on, needs Weather)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life, Haunted dead trees (all on)
 - **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 400%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles), Show occluders (off)
@@ -98,7 +100,7 @@ If an effect shows through a wall, roof, tree or boat, turn on **Show occluders*
 
 Immersive World only reads what the game already draws: the floor under you and around you, the objects you can see, and where you and others are standing. It never changes the ground, the scene, any player or NPC, menus or input, and it doesn't show anything you can't already see. Effects fade in and out smoothly and never flash.
 
-In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man Standing and Bounty worlds), other players' footsteps are always off, so they can't show where anyone went. Your own steps, NPC steps, the weather and the living world carry on. This is automatic and has no setting.
+In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man Standing and Bounty worlds), other players' footsteps are always off, so they can't show where anyone went. The sky tint is kept faint and puddles aren't drawn, so weather never hides anyone. Your own steps, NPC steps, the rest of the weather and the living world carry on. This is automatic and has no setting.
 
 ## Credits
 

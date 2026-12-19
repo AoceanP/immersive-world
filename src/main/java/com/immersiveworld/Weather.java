@@ -24,6 +24,9 @@
  */
 package com.immersiveworld;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.WorldView;
@@ -35,12 +38,15 @@ import net.runelite.api.WorldView;
  *    leans. A wet front builds from drizzle to its peak and eases off again over its six ten-minute spells.
  * 2. plan() takes that sky; the old one fades out over FADE_SECONDS before the new one fades in.
  * 3. frame() runs every frame: rain falls on a gusty wind across the ground you can see (setReach()), thinning
- *    softly at its rim, never on a roofed tile.
+ *    softly at its rim and coming in sheets, never on a roofed tile; it rings on water and puddles, drips from roof
+ *    edges, and soaks the ground, which dries slowly after (wetness()).
+ * 4. veil() tints the sky, capped in PvP areas.
  * WHY: Weather that changes with the place makes walking somewhere feel like going somewhere. The sky comes only from
  * the clock and the place, and the rain only from your own spot, your own camera, the roofs and the ground, so
- * everyone in a region sees the same sky and it never reveals anyone.
+ * everyone in a region sees the same sky and it never reveals anyone. Nothing here reads another player or creature.
  * PRE: Client thread. Positions are local units; world x and y are game tiles.
- * POST: Remembers the sky, its strength, the wind, the spawn timer and the shelter map.
+ * POST: Remembers the sky, its strength, the wind, the wetness, the spawn timers and the maps of roofs, pools and
+ * roof edges.
  * RETURN: Not applicable.
  * THROWS: Not applicable; see each method.
  */
@@ -103,16 +109,71 @@ class Weather
 	/** Raindrop start height range, in local units. */
 	static final double RAIN_LOW = 600;
 	static final double RAIN_HIGH = 900;
-	/** How long a drop's splash lasts once it lands, in seconds. */
+	/** How long a drop's splash lasts once it lands, and its rings on water or a puddle, in seconds. */
 	static final double SPLASH_SECONDS = 0.3;
-	/** The size every particle carries; a drop is drawn as a streak from its speed. */
-	static final float RAIN_SIZE = 1f;
+	static final double POOL_SECONDS = 0.6;
+	/** Each drop's size, from DROP_SMALL to DROP_BIG, sets how long and wide its streak is drawn, so drops vary. */
+	static final float DROP_SMALL = 0.7f;
+	static final float DROP_BIG = 1.3f;
 	/** Raindrop colour: a pale blue grey. */
 	static final int RAIN_COLOUR = 0xC9D6E3;
 
+	// Gust sheets: bands of heavier rain that sweep downwind.
+	/** The sheets are this far apart, in local units, move at this many radians a second and are this much heavier. */
+	static final double SHEET_SPACING = 1280;
+	static final double SHEET_SPEED = 0.9;
+	static final double SHEET_DEPTH = 0.45;
+
+	// The sky tint.
+	/** The tint at the bottom of the view is this share of the tint at the top. */
+	static final double VEIL_BOTTOM_SHARE = 0.4;
+	/** The far curtain: a paler band of rain haze this far down the view, this share of the top's strength. */
+	static final float CURTAIN_STOP = 0.45f;
+	static final double CURTAIN_SHARE = 0.7;
+	static final int CURTAIN_COLOUR = 0x8E99A4;
+	/** Under a roof the tint is this share of the tint outside. */
+	static final double ROOFED_VEIL_SHARE = 0.5;
+	/** In PvP areas the tint is never stronger than this, so weather never hides an attacker. */
+	static final double PVP_VEIL_CAP = 0.08;
+
+	// Wet ground and puddles.
+	/** The ground takes this many seconds of full rain to soak, and this many to dry once the rain stops. */
+	static final double SOAK_SECONDS = 120;
+	static final double DRY_SECONDS = 300;
+	/** Puddles are looked for this many tiles each way from you. */
+	static final int PUDDLE_TILES = 12;
+	/** About this share of open dirt and stone tiles holds a puddle. */
+	static final double PUDDLE_SHARE = 0.1;
+	/** Added to the tile's y for each puddle roll, so whether a tile has one and its shape are separate dice. */
+	static final int PUDDLE_SALT = 400;
+	static final int PUDDLE_SHAPE_SALT = 500;
+	static final int PUDDLE_TURN_SALT = 600;
+	/** Half a tile, in tiles: a tile's middle. */
+	static final double HALF_TILE = 0.5;
+	/** A full puddle's long radius, in local units, from PUDDLE_SMALL to PUDDLE_BIG; it's PUDDLE_WIDTH as wide. */
+	static final double PUDDLE_SMALL = 28;
+	static final double PUDDLE_BIG = 52;
+	static final double PUDDLE_WIDTH = 0.6;
+	/** A puddle starts at this share of its full size as the ground gets wet, and fills with the wetness. */
+	static final double PUDDLE_MIN_FILL = 0.35;
+
+	// Drips from roof edges.
+	/** Roof edges are kept this many tiles each way from you. */
+	static final int EAVE_TILES = 12;
+	/** Drips per second for each roof edge at full wetness, and the most per second in all. */
+	static final double EAVE_DRIPS_PER_EDGE = 0.3;
+	static final double EAVE_DRIP_MAX_RATE = 14;
+	/** A drip starts this far out from the roofed tile, in local units, spread this far along the edge either way. */
+	static final double EAVE_INSET = 10;
+	static final double EAVE_SPREAD = 48;
+	/** Eave drips start this high, in local units. */
+	static final double EAVE_LOW = 230;
+	static final double EAVE_HIGH = 300;
+
 	/**
 	 * WHAT: Every kind of sky.
-	 * FUNCTION: Each holds raindrops a second, then the slowest and fastest fall and the wind (local units a second).
+	 * FUNCTION: Each holds raindrops a second, then the slowest and fastest fall and the wind (local units a second),
+	 * then the sky tint's strength at the top of the view (0 to 1) and its colour.
 	 * WHY: One table holds every sky's numbers, so each is easy to tune.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -121,14 +182,16 @@ class Weather
 	 */
 	enum Sky
 	{
-		CLEAR(0, 0, 0, 0),
-		DRIZZLE(220, 700, 850, 25),
-		RAIN(600, 1000, 1250, 60);
+		CLEAR(0, 0, 0, 0, 0, 0),
+		DRIZZLE(220, 700, 850, 25, 0.14, 0x56616E),
+		RAIN(600, 1000, 1250, 60, 0.24, 0x47525F);
 
 		final double rain;
 		final double fallSlow;
 		final double fallFast;
 		final double wind;
+		final double veil;
+		final int veilColour;
 
 		/**
 		 * WHAT: Makes one sky.
@@ -139,12 +202,14 @@ class Weather
 		 * RETURN: Not applicable.
 		 * THROWS: Nothing.
 		 */
-		Sky(double rain, double fallSlow, double fallFast, double wind)
+		Sky(double rain, double fallSlow, double fallFast, double wind, double veil, int veilColour)
 		{
 			this.rain = rain;
 			this.fallSlow = fallSlow;
 			this.fallFast = fallFast;
 			this.wind = wind;
+			this.veil = veil;
+			this.veilColour = veilColour;
 		}
 	}
 
@@ -275,14 +340,21 @@ class Weather
 	// Seconds of weather so far, for the gusts, and the wind's direction in radians.
 	private double clock;
 	private double wind;
-	/** Part-drops carried from frame to frame. */
+	/** Part-drops and part-drips carried from frame to frame. */
 	private double rainDue;
+	private double eaveDue;
+	/** How wet the ground is, 0 to 1: it soaks while it rains and dries slowly after. */
+	private double wet;
 	/** How far the rain reaches this frame, in local units, from setReach(); 0 or less means the normal reach. */
 	private double reach;
 	// The roofed tiles near you, by scene tile from (shelterX, shelterY).
 	private boolean[][] shelter = new boolean[0][0];
 	private int shelterX;
 	private int shelterY;
+	// The water and puddle tiles, on the same grid as the shelter map, and the puddles and roof edges near you.
+	private boolean[][] pools = new boolean[0][0];
+	private List<double[]> puddles = new ArrayList<>();
+	private List<double[]> eaves = new ArrayList<>();
 
 	/**
 	 * WHAT: Makes the weather, clear.
@@ -342,7 +414,7 @@ class Weather
 	}
 
 	/**
-	 * WHAT: Forgets the sky, timer, reach and shelter.
+	 * WHAT: Forgets the sky, timers, wetness, reach, shelter, pools and puddles.
 	 * FUNCTION: Back to a clear sky, and the next plan() starts its sky at full strength.
 	 * WHY: After a teleport or logging in you arrive in the weather, rather than watching it roll in.
 	 * PRE: Client thread.
@@ -357,8 +429,11 @@ class Weather
 		strength = 0;
 		snap = true;
 		rainDue = 0;
+		eaveDue = 0;
+		wet = 0;
 		reach = 0;
 		setShelter(0, 0, new boolean[0][0]);
+		setPools(new boolean[0][0], new ArrayList<>());
 	}
 
 	/**
@@ -478,8 +553,9 @@ class Weather
 
 	/**
 	 * WHAT: Takes the sky to turn to.
-	 * FUNCTION: Stores it. Right after clear(), the sky starts at full strength (or none, for CLEAR).
-	 * WHY: The plugin calls it once a tick; frame() fades between skies.
+	 * FUNCTION: Stores it. Right after clear(), the sky starts at full strength (or none, for CLEAR), and the ground
+	 * as wet as that sky would leave it.
+	 * WHY: The plugin calls it once a tick; frame() fades between skies. Arriving in rain, the ground is already wet.
 	 * PRE: Client thread; sky isn't null.
 	 * POST: The target is set.
 	 * RETURN: Nothing.
@@ -492,22 +568,27 @@ class Weather
 		{
 			current = target;
 			strength = target == Sky.CLEAR ? 0 : 1;
+			wet = soakOf(target);
 			snap = false;
 		}
 	}
 
 	/**
-	 * WHAT: Notes which tiles near you are roofed.
+	 * WHAT: Notes which tiles near you are roofed, which hold water, and where the puddles and roof edges are.
 	 * FUNCTION: Reads the roof flag of every scene tile within across (local units) of yours, plus one, through
-	 * Occlusion.underRoof().
-	 * WHY: Rain never falls indoors.
-	 * PRE: Client thread; view isn't null.
-	 * POST: The shelter map is replaced.
+	 * Occlusion.underRoof(); setShelter() finds the roof edges from them. Marks the water tiles given and, while
+	 * the ground is wet or it's raining, finds puddles within PUDDLE_TILES (or the map, if smaller) by puddleAt() on
+	 * open ground.
+	 * WHY: Rain never falls indoors, rings on water, and gathers in the same puddles for everyone.
+	 * PRE: Client thread; none of the arguments are null. water holds tile centres in local units.
+	 * POST: The shelter, pool, puddle and roof edge maps are replaced.
 	 * RETURN: Nothing.
-	 * THROWS: Nothing.
+	 * THROWS: NullPointerException if view, ground or water is null.
 	 */
-	void refresh(WorldView view, int sceneX, int sceneY, double across)
+	void refresh(WorldView view, Ground ground, List<double[]> water, int sceneX, int sceneY, double across)
 	{
+		Checks.notNull(ground, "ground");
+		Checks.notNull(water, "water");
 		int radius = (int) Math.ceil(across / Ground.TILE_SIZE) + 1;
 		byte[][][] settings = view.getTileSettings();
 		int plane = view.getPlane();
@@ -520,14 +601,156 @@ class Weather
 			}
 		}
 		setShelter(sceneX - radius, sceneY - radius, roofed);
+		boolean[][] wetTiles = new boolean[radius * 2 + 1][radius * 2 + 1];
+		for (double[] tile : water)
+		{
+			int tileX = (int) Math.floor(tile[0] / Ground.TILE_SIZE) - shelterX;
+			int tileY = (int) Math.floor(tile[1] / Ground.TILE_SIZE) - shelterY;
+			if (tileX >= 0 && tileX < wetTiles.length && tileY >= 0 && tileY < wetTiles[tileX].length)
+			{
+				wetTiles[tileX][tileY] = true;
+			}
+		}
+		List<double[]> found = new ArrayList<>();
+		int span = Math.min(PUDDLE_TILES, radius);
+		if (wet > 0 || isRaining())
+		{
+			for (int dx = -span; dx <= span; dx++)
+			{
+				for (int dy = -span; dy <= span; dy++)
+				{
+					int x = sceneX + dx;
+					int y = sceneY + dy;
+					double[] puddle = roofed[dx + radius][dy + radius] ? null
+						: puddleAt(view.getBaseX() + x, view.getBaseY() + y, ground.kindAt(view, x, y));
+					if (puddle != null)
+					{
+						puddle[0] += x * Ground.TILE_SIZE;
+						puddle[1] += y * Ground.TILE_SIZE;
+						found.add(puddle);
+					}
+				}
+			}
+		}
+		setPools(wetTiles, found);
 	}
 
 	/**
-	 * WHAT: Sets the shelter map directly.
-	 * FUNCTION: Stores the map and the scene tile its first cell stands for.
+	 * WHAT: The puddle on a world tile, if it has one.
+	 * FUNCTION: A dirt or stone tile holds one when roll(x, y + PUDDLE_SALT) is under PUDDLE_SHARE;
+	 * roll(x, y + PUDDLE_SHAPE_SALT) then sets its size (small ones sit further off the middle) and
+	 * roll(x, y + PUDDLE_TURN_SALT) its turn and which way it sits off.
+	 * WHY: The world tile picks it, so the puddles stay put as you walk and everyone sees the same ones.
+	 * PRE: kind may be null.
+	 * POST: Nothing changes.
+	 * RETURN: {x, y within the tile, long radius, short radius, heading}, in local units and radians, or null
+	 * THROWS: Nothing.
+	 */
+	static double[] puddleAt(int x, int y, Surface.Kind kind)
+	{
+		if ((kind != Surface.Kind.DIRT && kind != Surface.Kind.STONE) || roll(x, y + PUDDLE_SALT) >= PUDDLE_SHARE)
+		{
+			return null;
+		}
+		double shape = roll(x, y + PUDDLE_SHAPE_SALT);
+		double turn = roll(x, y + PUDDLE_TURN_SALT) * Particles.FULL_CIRCLE;
+		double along = PUDDLE_SMALL + (PUDDLE_BIG - PUDDLE_SMALL) * shape;
+		// The puddle sits off the tile's middle by up to the room its length leaves, so they don't line up.
+		double off = (Ground.TILE_SIZE * HALF_TILE - along) * (1 - shape);
+		return new double[]
+		{
+			Ground.TILE_SIZE * HALF_TILE + Math.cos(turn) * off, Ground.TILE_SIZE * HALF_TILE + Math.sin(turn) * off,
+			along, along * PUDDLE_WIDTH, turn
+		};
+	}
+
+	/**
+	 * WHAT: How full puddles are, as a share of their full size.
+	 * FUNCTION: PUDDLE_MIN_FILL at the first wetness, growing to 1 when soaked.
+	 * WHY: Shared by inPool() and the overlay, so rain rings exactly where a puddle is drawn.
+	 * PRE: wetness is 0 to 1.
+	 * POST: Nothing changes.
+	 * RETURN: PUDDLE_MIN_FILL to 1
+	 * THROWS: Nothing.
+	 */
+	static double puddleFill(double wetness)
+	{
+		return PUDDLE_MIN_FILL + (1 - PUDDLE_MIN_FILL) * Motion.clamp(wetness);
+	}
+
+	/**
+	 * WHAT: Sets the pool map and the puddles directly.
+	 * FUNCTION: Stores both; the pool map shares the shelter map's grid.
+	 * WHY: refresh() uses it, and tests can give them without a client.
+	 * PRE: Neither is null; wetTiles' cells are [x][y] from the shelter map's first tile.
+	 * POST: The pool map and puddles are replaced.
+	 * RETURN: Nothing.
+	 * THROWS: NullPointerException if either is null.
+	 */
+	void setPools(boolean[][] wetTiles, List<double[]> found)
+	{
+		pools = Checks.notNull(wetTiles, "wetTiles");
+		puddles = Checks.notNull(found, "found");
+	}
+
+	/**
+	 * WHAT: The puddles near you.
+	 * FUNCTION: Each is {x, y, long radius, short radius, heading} in local units and radians, at full size.
+	 * WHY: The overlay draws them, filling with wetness().
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the puddles, read only
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getPuddles()
+	{
+		return Collections.unmodifiableList(puddles);
+	}
+
+	/**
+	 * WHAT: Whether a spot lands in water or a puddle.
+	 * FUNCTION: True when its tile is water on the pool map (off the map counts as dry), or, while the ground is wet,
+	 * it lies inside a puddle at puddleFill() of its size: turned back by the puddle's heading, inside its oval.
+	 * WHY: Rain rings on water and puddles instead of splashing.
+	 * PRE: (x, y) is in local units.
+	 * POST: Nothing changes.
+	 * RETURN: true when it lands in water
+	 * THROWS: Nothing.
+	 */
+	boolean inPool(double x, double y)
+	{
+		int tileX = (int) Math.floor(x / Ground.TILE_SIZE) - shelterX;
+		int tileY = (int) Math.floor(y / Ground.TILE_SIZE) - shelterY;
+		if (tileX >= 0 && tileX < pools.length && tileY >= 0 && tileY < pools[tileX].length && pools[tileX][tileY])
+		{
+			return true;
+		}
+		if (wet <= 0)
+		{
+			return false;
+		}
+		double fill = puddleFill(wet);
+		for (double[] puddle : puddles)
+		{
+			double dx = x - puddle[0];
+			double dy = y - puddle[1];
+			double along = (dx * Math.cos(puddle[4]) + dy * Math.sin(puddle[4])) / (puddle[2] * fill);
+			double across = (dy * Math.cos(puddle[4]) - dx * Math.sin(puddle[4])) / (puddle[3] * fill);
+			if (along * along + across * across <= 1)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * WHAT: Sets the shelter map directly, and finds its roof edges.
+	 * FUNCTION: Stores the map and the scene tile its first cell stands for, then keeps eavesOf() within EAVE_TILES of
+	 * the map's middle, where you stand.
 	 * WHY: refresh() uses it, and tests can give one without a client.
 	 * PRE: roofed isn't null; its cells are [x][y] from (originX, originY).
-	 * POST: The shelter map is replaced.
+	 * POST: The shelter map and roof edges are replaced.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if roofed is null.
 	 */
@@ -536,6 +759,55 @@ class Weather
 		shelter = Checks.notNull(roofed, "roofed");
 		shelterX = originX;
 		shelterY = originY;
+		eaves = eavesOf(roofed, originX, originY, roofed.length / 2, EAVE_TILES);
+	}
+
+	/**
+	 * WHAT: The roof edges in a shelter map.
+	 * FUNCTION: For every open cell within reach cells of (middle, middle), each side that touches a roofed cell gives
+	 * a spot EAVE_INSET out from that roof, in the middle of the side.
+	 * WHY: Rain runs off a roof and drips from its edge.
+	 * PRE: roofed isn't null; its cells are [x][y] from (originX, originY).
+	 * POST: Nothing changes.
+	 * RETURN: the spots, {x, y, along x, along y} in local units, the last two the edge's direction
+	 * THROWS: Nothing.
+	 */
+	static List<double[]> eavesOf(boolean[][] roofed, int originX, int originY, int middle, int reach)
+	{
+		List<double[]> found = new ArrayList<>();
+		int[] stepX =
+		{
+			1, -1, 0, 0
+		};
+		int[] stepY =
+		{
+			0, 0, 1, -1
+		};
+		for (int x = Math.max(0, middle - reach); x <= Math.min(roofed.length - 1, middle + reach); x++)
+		{
+			for (int y = Math.max(0, middle - reach); y <= Math.min(roofed[x].length - 1, middle + reach); y++)
+			{
+				if (roofed[x][y])
+				{
+					continue;
+				}
+				for (int side = 0; side < stepX.length; side++)
+				{
+					int nx = x + stepX[side];
+					int ny = y + stepY[side];
+					if (nx >= 0 && nx < roofed.length && ny >= 0 && ny < roofed[nx].length && roofed[nx][ny])
+					{
+						double out = Ground.TILE_SIZE / 2.0 - EAVE_INSET;
+						found.add(new double[]
+						{
+							(originX + x + HALF_TILE) * Ground.TILE_SIZE + stepX[side] * out,
+							(originY + y + HALF_TILE) * Ground.TILE_SIZE + stepY[side] * out, stepY[side], stepX[side]
+						});
+					}
+				}
+			}
+		}
+		return found;
 	}
 
 	/**
@@ -566,8 +838,12 @@ class Weather
 	 *    thick until the weather's share of the limit is full; no frame adds more than the room left in it. Each drop
 	 *    picks a spot evenly in the circle of reach(), kept with a chance falling from 1 at RIM_FROM of the way out to
 	 *    0 at the rim, and only when sight sees it and it isn't on a roofed tile. It starts RAIN_LOW to RAIN_HIGH up
-	 *    and upwind, falls at the sky's speed, and lives SPLASH_SECONDS past landing for its splash. Snowy ground gets
-	 *    none; Ambience's snowfall covers it.
+	 *    and upwind, falls at the sky's speed, and lives SPLASH_SECONDS past landing for its splash; one landing in
+	 *    water or a puddle (inPool()) is POOL_RAIN, which rings for POOL_SECONDS. sheet() thins it between gust
+	 *    sheets that sweep downwind, and each drop gets a size from DROP_SMALL to DROP_BIG. Snowy ground gets none;
+	 *    Ambience's snowfall covers it.
+	 * 3. Soaks or dries the ground towards soakOf() the sky (none over snow), and drips from the roof edges near you
+	 *    as wet as it is, so roofs keep dripping a while after the rain stops.
 	 * WHY: Called every frame, so the weather is smooth at any frame rate, and a circle of rain that thins out has
 	 * no edge to see.
 	 * PRE: Client thread. dt is seconds; amount is the Particle density.
@@ -596,7 +872,10 @@ class Weather
 		{
 			strength = current == Sky.CLEAR ? 0 : Math.min(1, strength + step / FADE_SECONDS);
 		}
+		double soak = ambience.isSnowy() ? 0 : soakOf(current) * strength;
+		wet = wet < soak ? Math.min(soak, wet + step / SOAK_SECONDS) : Math.max(soak, wet - step / DRY_SECONDS);
 		long room = Math.round(particles.getLimit() * WEATHER_SHARE) - particles.getLive().size();
+		room -= drip(particles, sight, x, y, ambience.spawnArea(), step * amount, room);
 		if (strength <= 0 || current.rain <= 0 || ambience.isSnowy() || room <= 0)
 		{
 			rainDue = 0;
@@ -609,8 +888,10 @@ class Weather
 		double normal = ambience.spawnArea() * RAIN_REACH;
 		double far = reach(ambience);
 		double wider = (far / normal) * (far / normal);
-		rainDue += current.rain * gust * ambience.area() * wider * amount * step * strength;
-		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * PER_FRAME_BOOST * wider));
+		// Sheets keep (1 - depth) / (1 + depth) to all of the drops, so this many more are tried to keep the rate.
+		double sheets = 1 + SHEET_DEPTH;
+		rainDue += current.rain * gust * ambience.area() * wider * amount * step * strength * sheets;
+		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * PER_FRAME_BOOST * wider * sheets));
 		for (int i = 0; rainDue >= 1 && i < most; i++, rainDue--)
 		{
 			double angle = particles.between(0, Particles.FULL_CIRCLE);
@@ -618,15 +899,160 @@ class Weather
 			double rim = Motion.clamp((out - RIM_FROM) / (1 - RIM_FROM));
 			double landX = x + Math.cos(angle) * out * far;
 			double landY = y + Math.sin(angle) * out * far;
-			if (particles.between(0, 1) < 1 - rim * rim && !sheltered(landX, landY) && sight.sees(landX, landY))
+			double keep = (1 - rim * rim) * sheet((landX - x) * Math.cos(wind) + (landY - y) * Math.sin(wind), clock);
+			if (particles.between(0, 1) < keep && !sheltered(landX, landY) && sight.sees(landX, landY))
 			{
 				double z = particles.between(RAIN_LOW, RAIN_HIGH);
 				double fall = particles.between(current.fallSlow, current.fallFast);
 				double time = z / fall;
-				particles.drift(Particles.Kind.RAIN, landX - windX * time, landY - windY * time, z, windX, windY, -fall,
-					time + SPLASH_SECONDS, RAIN_SIZE, RAIN_COLOUR);
+				boolean pool = inPool(landX, landY);
+				particles.drift(pool ? Particles.Kind.POOL_RAIN : Particles.Kind.RAIN, landX - windX * time,
+					landY - windY * time, z, windX, windY, -fall, time + (pool ? POOL_SECONDS : SPLASH_SECONDS),
+					(float) particles.between(DROP_SMALL, DROP_BIG), RAIN_COLOUR);
 			}
 		}
+	}
+
+	/**
+	 * WHAT: How much of a gust sheet's rain falls at a spot.
+	 * FUNCTION: One plus SHEET_DEPTH times a wave SHEET_SPACING long that moves downwind at SHEET_SPEED, over one plus
+	 * SHEET_DEPTH, so it runs from (1 - depth) / (1 + depth) between sheets to 1 in one.
+	 * WHY: Real rain comes in sheets that sweep across in the wind, not as an even mist.
+	 * PRE: along is the spot's distance downwind of you, in local units; clock is seconds.
+	 * POST: Nothing changes.
+	 * RETURN: the share kept, above 0 up to 1
+	 * THROWS: Nothing.
+	 */
+	static double sheet(double along, double clock)
+	{
+		double wave = Math.sin(Particles.FULL_CIRCLE * along / SHEET_SPACING - clock * SHEET_SPEED);
+		return (1 + SHEET_DEPTH * wave) / (1 + SHEET_DEPTH);
+	}
+
+	/**
+	 * WHAT: Drips from the roof edges near you.
+	 * FUNCTION: Adds EAVE_DRIPS_PER_EDGE a second for each roof edge, at most EAVE_DRIP_MAX_RATE, times the wetness
+	 * and scale; each whole drip picks an edge within near of (x, y), where drips still show, that sight sees, and
+	 * falls as a DRIP from
+	 * EAVE_LOW to EAVE_HIGH up, spread EAVE_SPREAD along the edge, at the cave drips' speed.
+	 * WHY: Roofs shed the rain in drips along their edges, and go on dripping while they dry.
+	 * PRE: Client thread. (x, y) is you and near is Ambience.spawnArea(), in local units; scale is the step times the
+	 * Particle density; room is how many may be added.
+	 * POST: Drips may be added.
+	 * RETURN: how many were added
+	 * THROWS: Nothing.
+	 */
+	private int drip(Particles particles, Sight sight, double x, double y, double near, double scale, long room)
+	{
+		if (eaves.isEmpty() || wet <= 0)
+		{
+			eaveDue = 0;
+			return 0;
+		}
+		eaveDue += Math.min(EAVE_DRIP_MAX_RATE, eaves.size() * EAVE_DRIPS_PER_EDGE) * wet * scale;
+		int made = 0;
+		for (; eaveDue >= 1 && made < room; eaveDue--)
+		{
+			double[] eave = eaves.get(Math.min(eaves.size() - 1, (int) particles.between(0, eaves.size())));
+			double along = particles.between(-EAVE_SPREAD, EAVE_SPREAD);
+			double dripX = eave[0] + eave[2] * along;
+			double dripY = eave[1] + eave[3] * along;
+			if (Math.hypot(dripX - x, dripY - y) <= near && sight.sees(dripX, dripY))
+			{
+				double z = particles.between(EAVE_LOW, EAVE_HIGH);
+				particles.drift(Particles.Kind.DRIP, dripX, dripY, z, 0, 0, -Caves.DRIP_FALL_SPEED,
+					z / Caves.DRIP_FALL_SPEED + Caves.DRIP_RING_SECONDS, Caves.DRIP_SIZE, RAIN_COLOUR);
+				made++;
+			}
+		}
+		eaveDue = Math.min(eaveDue, 1);
+		return made;
+	}
+
+	/**
+	 * WHAT: How wet a sky leaves the ground, 0 to 1.
+	 * FUNCTION: Its rain over RAIN's.
+	 * WHY: Drizzle soaks the ground less than rain; a clear sky lets it dry.
+	 * PRE: sky isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	static double soakOf(Sky sky)
+	{
+		return sky.rain / Sky.RAIN.rain;
+	}
+
+	/**
+	 * WHAT: How wet the ground is now.
+	 * FUNCTION: 0 for dry to 1 for soaked.
+	 * WHY: Puddles fill with it, and trees and roofs drip with it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	double wetness()
+	{
+		return wet;
+	}
+
+	/**
+	 * WHAT: Whether the weather has anything to show: a sky or wet ground.
+	 * FUNCTION: True while a sky has strength or the ground is wet.
+	 * WHY: The overlay keeps drawing the tint and puddles even when no particle is alive.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when there's weather to draw
+	 * THROWS: Nothing.
+	 */
+	boolean showing()
+	{
+		return strength > 0 || wet > 0;
+	}
+
+	/**
+	 * WHAT: How strong the sky tint is at the top of the view now.
+	 * FUNCTION: veil() with the sky showing and its strength.
+	 * WHY: The overlay draws the tint.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	double veil(boolean roofed, boolean pvp)
+	{
+		return veil(current.veil, strength, roofed, pvp);
+	}
+
+	/**
+	 * WHAT: How strong a sky tint is.
+	 * FUNCTION: The sky's tint times its strength, ROOFED_VEIL_SHARE of that under a roof, and never above
+	 * PVP_VEIL_CAP in a PvP area.
+	 * WHY: Indoors the sky should press in less, and in PvP areas weather must never hide an attacker.
+	 * PRE: top and strength are 0 to 1.
+	 * POST: Nothing changes.
+	 * RETURN: 0 to 1
+	 * THROWS: Nothing.
+	 */
+	static double veil(double top, double strength, boolean roofed, boolean pvp)
+	{
+		double alpha = top * Motion.clamp(strength) * (roofed ? ROOFED_VEIL_SHARE : 1);
+		return pvp ? Math.min(alpha, PVP_VEIL_CAP) : alpha;
+	}
+
+	/**
+	 * WHAT: The sky tint's colour now.
+	 * FUNCTION: The showing sky's colour as 0xRRGGBB.
+	 * WHY: The overlay draws the tint.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the colour
+	 * THROWS: Nothing.
+	 */
+	int veilColour()
+	{
+		return current.veilColour;
 	}
 
 	/**

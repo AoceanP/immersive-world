@@ -139,7 +139,7 @@ public interface ImmersiveWorldConfig extends Config
 		private final String label;
 		/** The most particles alive at once. */
 		final int limit;
-		/** Whether lights glow white-hot, glints have halos and colours change with age. */
+		/** Whether lights glow white-hot, glints have halos, raindrops splash in crowns and colours change with age. */
 		final boolean glow;
 		/**
 		 * Whether leaves and butterflies cast shadows, fireflies light the ground, sparks leave trails and glints
@@ -429,6 +429,23 @@ public interface ImmersiveWorldConfig extends Config
 	default boolean weather()
 	{
 		return false;
+	}
+
+	/**
+	 * WHAT: Whether the sky darkens while it rains.
+	 * FUNCTION: A switch, on by default; it only shows while Weather is on and rain falls. Lighter under a roof and
+	 * kept faint in PvP areas.
+	 * WHY: Rain under a bright sky looks pasted on, but some players want the view kept bright.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show it
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "skyTint", name = "Sky tint",
+		description = "The sky darkens while it rains (needs Weather)", section = AMBIENCE_SECTION, position = 10)
+	default boolean skyTint()
+	{
+		return true;
 	}
 
 	/**

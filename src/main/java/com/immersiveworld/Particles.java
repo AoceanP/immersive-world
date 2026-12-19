@@ -95,9 +95,10 @@ final class Particles
 	 * WHAT: Every kind of particle.
 	 * FUNCTION: The kind decides how it flies (its Spray, for bursts) and how it looks in the overlay. DUST to
 	 * DROPLET are footstep bursts (DUST and POWDER also drift in arrival rings); FLAKE, WISP, MOTE, EMBER, LEAF,
-	 * SMOKE, MIST, BREATH, DRIP, SPORE, RISE and RAIN drift; BUTTERFLY, FIREFLY, BAT and GHOSTLIGHT (a will-o'-wisp
-	 * at a dead tree) wander on snaking paths; FISH leap (see leap()) and SWIMMER circle under the water (see
-	 * swim()); GLINT stays still. LEAF, DRIP and RAIN rest on the ground when they land, for the rest of their life.
+	 * SMOKE, MIST, BREATH, DRIP, SPORE, RISE, RAIN and POOL_RAIN (rain landing in water or a puddle) drift;
+	 * BUTTERFLY, FIREFLY, BAT and GHOSTLIGHT (a will-o'-wisp at a dead tree) wander on snaking paths; FISH leap (see
+	 * leap()) and SWIMMER circle under the water (see swim()); GLINT stays still. LEAF, DRIP, RAIN and POOL_RAIN rest
+	 * on the ground when they land, for the rest of their life.
 	 * WHY: Effects can just say "a burst of DUST" instead of spelling out every number.
 	 * PRE: Not applicable.
 	 * POST: Not applicable.
@@ -107,7 +108,7 @@ final class Particles
 	enum Kind
 	{
 		DUST, POWDER, FLECK, GRAIN, GRIT, DROPLET, FLAKE, WISP, MOTE, EMBER, GLINT, LEAF, SMOKE, BUTTERFLY, FIREFLY,
-		MIST, BREATH, DRIP, BAT, SPORE, FISH, SWIMMER, RISE, GHOSTLIGHT, RAIN
+		MIST, BREATH, DRIP, BAT, SPORE, FISH, SWIMMER, RISE, GHOSTLIGHT, RAIN, POOL_RAIN
 	}
 
 	/**
@@ -700,7 +701,7 @@ final class Particles
 
 	/**
 	 * WHAT: Whether a kind stays on the ground when it lands.
-	 * FUNCTION: True for LEAF, DRIP and RAIN.
+	 * FUNCTION: True for LEAF, DRIP, RAIN and POOL_RAIN.
 	 * WHY: A leaf lies where it fell and drips and raindrops leave splash rings; other drifters end on landing.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -709,7 +710,7 @@ final class Particles
 	 */
 	static boolean rests(Kind kind)
 	{
-		return kind == Kind.LEAF || kind == Kind.DRIP || kind == Kind.RAIN;
+		return kind == Kind.LEAF || kind == Kind.DRIP || kind == Kind.RAIN || kind == Kind.POOL_RAIN;
 	}
 
 	/**
