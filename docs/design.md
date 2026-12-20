@@ -117,7 +117,10 @@ screen shapes out to one tile past the scenery's reach (at least 8 tiles; while 
 - walls, wall decorations and game objects on your floor, plus walls, wall decorations, game objects and floor
   tiles on every floor above that the game draws. Roofs and the tops of tall buildings sit on the upper floors. The
   game hides those floors while you or the camera stand on a tile under a roof, and so does the Hide roofs option
-  or a roof removal plugin; then only your floor counts.
+  or a roof removal plugin; then only your floor counts, plus upper-floor tiles the game flags visible from below
+  (the Grand Exchange's arches), which it still draws (1.9.1).
+- big objects count even when their south-west corner is past the edge of that area (1.9.1).
+- floor tiles the game leaves undrawn (the black void at a cave's edge) never count (1.9.1).
 - raised ground on your floor: bridges (docks) and tiles whose highest corner stands more than half a tile
   above the lowest corner around them (cliffs, mounds). Flat ground and gentle slopes are skipped.
 - the walls, objects and deck tiles of each boat within reach. Each boat is its own world view, measured from

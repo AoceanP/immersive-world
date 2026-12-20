@@ -37,8 +37,11 @@ import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.Model;
 import net.runelite.api.Perspective;
+import net.runelite.api.Point;
 import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
+import net.runelite.api.SceneTileModel;
+import net.runelite.api.SceneTilePaint;
 import net.runelite.api.Tile;
 import net.runelite.api.WallObject;
 import net.runelite.api.WorldEntity;
@@ -97,6 +100,8 @@ final class Occlusion
 	 * units (half a tile), so gentle slopes are skipped.
 	 */
 	static final int GROUND_RISE = Ground.TILE_SIZE / 2;
+	/** The south-west tile of a boat's deck, where walking its whole deck starts. */
+	private static final int DECK_CORNER = 0;
 	/** How many corners out, each way, raised() looks for lower ground. */
 	private static final int GROUND_AROUND = 1;
 	/**
@@ -388,7 +393,8 @@ final class Occlusion
 	 * FUNCTION: Reads the camera position and canvas, works out the radius (reach, the scenery's or rain's reach in
 	 * tiles, plus OCCLUDER_SPARE, at least OCCLUDER_RADIUS and at most MAX_OCCLUDER_RADIUS) and the highest floor
 	 * the game is drawing, then keeps the walls and objects on each floor from yours up to that one, the floor tiles
-	 * above yours, the raised ground on yours, and the boats nearby.
+	 * above yours, the raised ground on yours, and the boats nearby. Higher floors are walked too, for the tiles the
+	 * game still draws there (see collectLevel()).
 	 * WHY: Once a frame is enough; every effect is then tested against the same list.
 	 * PRE: Client thread, while rendering; view is the top-level view and isn't null.
 	 * POST: The occluders are replaced.
@@ -418,9 +424,9 @@ final class Occlusion
 			|| scene.getRoofRemovalMode() != 0;
 		int top = roofsHidden ? plane
 			: topLevel(view.getTileSettings(), plane, tiles.length, sceneX, sceneY, cameraTileX, cameraTileY);
-		for (int level = plane; level <= top; level++)
+		for (int level = plane; level < tiles.length; level++)
 		{
-			collectLevel(tiles[level], level, level > plane, sceneX, sceneY, radius);
+			collectLevel(tiles[level], view.getTileSettings(), level, top, level > plane, sceneX, sceneY, radius);
 		}
 		collectGround(view, scene, plane, sceneX, sceneY, radius);
 		collectBoats(view, sceneX, sceneY, radius);
@@ -463,24 +469,28 @@ final class Occlusion
 
 	/**
 	 * WHAT: Keeps the walls and objects on one floor within the radius, and its floor tiles when it's above yours.
-	 * FUNCTION: Walks the tiles within radius of (sceneX, sceneY), passes each to collectTile(), and on a floor
-	 * above yours also keeps each floored tile through keepTile().
+	 * FUNCTION: Walks the tiles within radius of (sceneX, sceneY). Each tile the game is drawing (isDrawn()) goes
+	 * to collectTile(), and on a floor above yours each floored one is also kept through keepTile().
 	 * WHY: The same walk serves every floor drawn; flat roofs and upper floors are floor tiles, not objects.
-	 * PRE: Client thread, while rendering; level isn't null.
+	 * PRE: Client thread, while rendering; level isn't null; top is the highest floor the game is drawing; settings
+	 * may be null.
 	 * POST: Occluders may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void collectLevel(Tile[][] level, int floor, boolean above, int sceneX, int sceneY, int radius)
+	private void collectLevel(Tile[][] level, byte[][][] settings, int floor, int top, boolean above, int sceneX,
+		int sceneY, int radius)
 	{
-		for (int x = Math.max(0, sceneX - radius); x <= sceneX + radius && x < level.length; x++)
+		int fromX = Math.max(0, sceneX - radius);
+		int fromY = Math.max(0, sceneY - radius);
+		for (int x = fromX; x <= sceneX + radius && x < level.length; x++)
 		{
-			for (int y = Math.max(0, sceneY - radius); y <= sceneY + radius && y < level[x].length; y++)
+			for (int y = fromY; y <= sceneY + radius && y < level[x].length; y++)
 			{
 				Tile tile = level[x][y];
-				if (tile != null)
+				if (tile != null && isDrawn(settings, floor, tile.getRenderLevel(), top, x, y))
 				{
-					collectTile(tile, null);
+					collectTile(tile, null, fromX, fromY);
 					if (above && hasFloor(tile))
 					{
 						keepTile(tile, floor, null);
@@ -493,17 +503,19 @@ final class Occlusion
 	/**
 	 * WHAT: Keeps one tile's wall, wall decoration and game objects.
 	 * FUNCTION: Adds the wall's two shapes, the decoration's two shapes and each game object's shape, skipping
-	 * people standing there, objects with no location and objects that don't start on this tile (so a big object
-	 * is kept once); keep() drops shapes off the canvas. On the main map each keeps its model, placed as the game
-	 * draws it (walls and decorations unturned, decorations moved by their offsets, objects turned by their model
-	 * orientation). On a boat, distances are measured from where the boat puts them on the main map.
+	 * people standing there, objects with no location and objects that aren't firstTile() here (so a big object
+	 * is kept once, even when its south-west corner is outside the walk); keep() drops shapes off the canvas. On
+	 * the main map each keeps its model, placed as the game draws it (walls and decorations unturned, decorations
+	 * moved by their offsets, objects turned by their model orientation). On a boat, distances are measured from
+	 * where the boat puts them on the main map.
 	 * WHY: Walls, banners, buildings and boats are what effects show through.
-	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map.
+	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map; (fromX, fromY) is the
+	 * walk's south-west tile.
 	 * POST: Occluders may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void collectTile(Tile tile, WorldEntity boat)
+	private void collectTile(Tile tile, WorldEntity boat, int fromX, int fromY)
 	{
 		WallObject wall = tile.getWallObject();
 		if (wall != null && wall.getLocalLocation() != null)
@@ -530,10 +542,12 @@ final class Occlusion
 		{
 			return;
 		}
+		Point here = tile.getSceneLocation();
 		for (GameObject object : objects)
 		{
-			if (object != null && object.getLocalLocation() != null && !(object.getRenderable() instanceof Actor)
-				&& tile.getSceneLocation().equals(object.getSceneMinLocation()))
+			Point min = object == null ? null : object.getSceneMinLocation();
+			if (min != null && object.getLocalLocation() != null && !(object.getRenderable() instanceof Actor)
+				&& firstTile(here.getX(), here.getY(), min.getX(), min.getY(), fromX, fromY))
 			{
 				keepModel(object.getConvexHull(), depthOf(object.getLocalLocation(), boat), boat,
 					object.getRenderable(), object.getX(), object.getY(), object.getZ(), object.getModelOrientation());
@@ -642,7 +656,8 @@ final class Occlusion
 			{
 				if (tile != null)
 				{
-					collectTile(tile, boat);
+					// A boat's whole deck is walked, so its walk starts at the deck's corner.
+					collectTile(tile, boat, DECK_CORNER, DECK_CORNER);
 					if (hasFloor(tile))
 					{
 						keepTile(tile, plane, boat);
@@ -654,8 +669,10 @@ final class Occlusion
 
 	/**
 	 * WHAT: Whether a tile has a floor drawn on it.
-	 * FUNCTION: It does when it has a flat paint or a shaped model.
-	 * WHY: Holes and empty tiles hide nothing.
+	 * FUNCTION: It does when its flat paint is drawn (paintDrawn()), or its shaped model has a drawn face
+	 * (modelDrawn()).
+	 * WHY: Holes, empty tiles and tiles the game leaves undrawn (the black void at a cave's edge, which gave the
+	 * Chasm of Fire its invisible walls) hide nothing.
 	 * PRE: tile isn't null.
 	 * POST: Nothing changes.
 	 * RETURN: true when it has a floor
@@ -663,7 +680,82 @@ final class Occlusion
 	 */
 	private static boolean hasFloor(Tile tile)
 	{
-		return tile.getSceneTilePaint() != null || tile.getSceneTileModel() != null;
+		SceneTilePaint paint = tile.getSceneTilePaint();
+		SceneTileModel model = tile.getSceneTileModel();
+		return (paint != null && paintDrawn(paint.getNeColor()))
+			|| (model != null && modelDrawn(model.getTriangleColorA()));
+	}
+
+	/**
+	 * WHAT: Whether a flat floor tile is drawn, from its north-east corner colour.
+	 * FUNCTION: It isn't when that colour is Surface.HIDDEN_COLOUR, the game's mark for "don't draw".
+	 * WHY: The game skips such tiles entirely, so they can't hide anything.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's drawn
+	 * THROWS: Nothing.
+	 */
+	static boolean paintDrawn(int northEastColour)
+	{
+		return northEastColour != Surface.HIDDEN_COLOUR;
+	}
+
+	/**
+	 * WHAT: Whether a shaped floor tile has any face drawn, from each face's first colour.
+	 * FUNCTION: True when any colour isn't Surface.HIDDEN_COLOUR; a missing list counts as drawn.
+	 * WHY: A shaped tile whose faces are all hidden is a hole, like an undrawn flat tile.
+	 * PRE: None; colours may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true when at least one face is drawn
+	 * THROWS: Nothing.
+	 */
+	static boolean modelDrawn(int[] colours)
+	{
+		if (colours == null)
+		{
+			return true;
+		}
+		for (int colour : colours)
+		{
+			if (colour != Surface.HIDDEN_COLOUR)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * WHAT: Whether the game draws a tile on a given floor.
+	 * FUNCTION: It does when the floor is at or below top, or when the game flags the tile visible from below
+	 * (Constants.TILE_FLAG_VIS_BELOW in the settings of the floor its heights come from, renderLevel). The game
+	 * draws such tiles of upper floors even under a roof, such as the Grand Exchange's arches.
+	 * WHY: Under a roof, floors above yours were skipped whole, so the parts still on screen let effects through.
+	 * PRE: None; settings may be null; (x, y) is a scene tile.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's drawn
+	 * THROWS: Nothing.
+	 */
+	static boolean isDrawn(byte[][][] settings, int floor, int renderLevel, int top, int x, int y)
+	{
+		return floor <= top || (settings != null && renderLevel >= 0 && renderLevel < settings.length && x >= 0
+			&& x < settings[renderLevel].length && y >= 0 && y < settings[renderLevel][x].length
+			&& (settings[renderLevel][x][y] & Constants.TILE_FLAG_VIS_BELOW) != 0);
+	}
+
+	/**
+	 * WHAT: Whether a tile is the one a big object is kept from.
+	 * FUNCTION: The object's south-west tile, moved inside the walk when it lies west or south of (fromX, fromY).
+	 * WHY: Each object is kept once. Keeping it only from its own south-west tile dropped big objects whose corner
+	 * was outside the walk though they stood right beside you: the Grand Exchange, longships, long cave walls.
+	 * PRE: All values are scene tiles.
+	 * POST: Nothing changes.
+	 * RETURN: true when (x, y) is that tile
+	 * THROWS: Nothing.
+	 */
+	static boolean firstTile(int x, int y, int minX, int minY, int fromX, int fromY)
+	{
+		return x == Math.max(minX, fromX) && y == Math.max(minY, fromY);
 	}
 
 	/**

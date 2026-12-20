@@ -37,10 +37,11 @@ import net.runelite.api.geometry.SimplePolygon;
 import org.junit.Test;
 
 /**
- * WHAT: Tests the pure checks behind the 1.4.1, 1.6.1 and 1.8.1 fixes: roofs, raised ground, docks, torch heights,
- * real model surfaces and hulls fully on screen.
+ * WHAT: Tests the pure checks behind the 1.4.1, 1.6.1, 1.8.1 and 1.9.1 fixes: roofs, raised ground, docks, torch
+ * heights, real model surfaces, hulls fully on screen, undrawn tiles and big objects.
  * FUNCTION: Checks which floors count as drawn, which ground counts as raised, which tiles are bridges, how near
- * ground must be to hide a spot, how tall an animated torch is, and when a model's triangle covers a point.
+ * ground must be to hide a spot, how tall an animated torch is, when a model's triangle covers a point, which
+ * tiles the game leaves undrawn and which tile a big object is kept from.
  * WHY: Effects shouldn't show through roofs, cliffs, docks, canopies or walls, effects in front of them shouldn't
  * vanish, and torch smoke should rise from the flame.
  * PRE: None; no client is needed.
@@ -57,6 +58,8 @@ public class OcclusionTest
 	/** A tile in the middle of the test scene, and one beside it. */
 	private static final int MIDDLE_TILE = 4;
 	private static final int BESIDE_TILE = 5;
+	/** A floor colour the game draws (any packed colour but Surface.HIDDEN_COLOUR). */
+	private static final int DRAWN_COLOUR = 1000;
 	/** How high the mound in the raised-ground test stands, in local units (a whole tile). */
 	private static final int MOUND_HEIGHT = Ground.TILE_SIZE;
 	/** How high the gentle bump in the raised-ground test stands, in local units (a quarter tile). */
@@ -138,6 +141,68 @@ public class OcclusionTest
 		assertEquals(top, Occlusion.topLevel(settings, 0, FLOOR_COUNT, BESIDE_TILE, BESIDE_TILE, -1, -1));
 		assertEquals(top, Occlusion.topLevel(null, 0, FLOOR_COUNT, MIDDLE_TILE, MIDDLE_TILE, BESIDE_TILE,
 			BESIDE_TILE));
+	}
+
+	/**
+	 * WHAT: Tiles the game doesn't draw hide nothing, and upper-floor tiles drawn with a lower floor still count.
+	 * FUNCTION: Checks paintDrawn() and modelDrawn() with hidden and drawn colours, then isDrawn() for floors at,
+	 * above and below top, with and without the visible-from-below flag, and off the scene.
+	 * WHY: Undrawn cave-edge tiles made invisible walls in the Chasm of Fire, and the Grand Exchange's arches are
+	 * upper-floor tiles the game draws even under its roof.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void undrawnTilesHideNothing()
+	{
+		assertFalse(Occlusion.paintDrawn(Surface.HIDDEN_COLOUR));
+		assertTrue(Occlusion.paintDrawn(DRAWN_COLOUR));
+		int[] hidden =
+		{
+			Surface.HIDDEN_COLOUR, Surface.HIDDEN_COLOUR
+		};
+		int[] mixed =
+		{
+			Surface.HIDDEN_COLOUR, DRAWN_COLOUR
+		};
+		assertFalse(Occlusion.modelDrawn(hidden));
+		assertTrue(Occlusion.modelDrawn(mixed));
+		assertTrue(Occlusion.modelDrawn(null));
+		byte[][][] settings = new byte[FLOOR_COUNT][SCENE_TILES][SCENE_TILES];
+		assertTrue(Occlusion.isDrawn(settings, 0, 0, 1, MIDDLE_TILE, MIDDLE_TILE));
+		assertTrue(Occlusion.isDrawn(settings, 1, 1, 1, MIDDLE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.isDrawn(settings, 1, 1, 0, MIDDLE_TILE, MIDDLE_TILE));
+		settings[1][MIDDLE_TILE][MIDDLE_TILE] = Constants.TILE_FLAG_VIS_BELOW;
+		assertTrue(Occlusion.isDrawn(settings, 1, 1, 0, MIDDLE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.isDrawn(settings, 1, 1, 0, BESIDE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.isDrawn(settings, 1, 1, 0, -1, MIDDLE_TILE));
+		assertFalse(Occlusion.isDrawn(null, 1, 1, 0, MIDDLE_TILE, MIDDLE_TILE));
+	}
+
+	/**
+	 * WHAT: A big object is kept from exactly one tile, even when its corner is outside the walk.
+	 * FUNCTION: Checks firstTile() for an object starting inside the walk (only its own corner) and one starting
+	 * south-west of it (only the walk's corner), then ones cut on the west only and the south only (only the tile on
+	 * the walk's edge, not the one beside it).
+	 * WHY: The Grand Exchange, longships and long cave walls were dropped when their corner was out of reach.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void bigObjectsAreKeptOnce()
+	{
+		assertTrue(Occlusion.firstTile(MIDDLE_TILE, MIDDLE_TILE, MIDDLE_TILE, MIDDLE_TILE, 0, 0));
+		assertFalse(Occlusion.firstTile(BESIDE_TILE, MIDDLE_TILE, MIDDLE_TILE, MIDDLE_TILE, 0, 0));
+		assertTrue(Occlusion.firstTile(MIDDLE_TILE, MIDDLE_TILE, 0, 0, MIDDLE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.firstTile(BESIDE_TILE, BESIDE_TILE, 0, 0, MIDDLE_TILE, MIDDLE_TILE));
+		assertTrue(Occlusion.firstTile(MIDDLE_TILE, BESIDE_TILE, 0, BESIDE_TILE, MIDDLE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.firstTile(BESIDE_TILE, BESIDE_TILE, 0, BESIDE_TILE, MIDDLE_TILE, MIDDLE_TILE));
+		assertTrue(Occlusion.firstTile(BESIDE_TILE, MIDDLE_TILE, BESIDE_TILE, 0, MIDDLE_TILE, MIDDLE_TILE));
+		assertFalse(Occlusion.firstTile(BESIDE_TILE, BESIDE_TILE, BESIDE_TILE, 0, MIDDLE_TILE, MIDDLE_TILE));
 	}
 
 	/**
