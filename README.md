@@ -106,6 +106,21 @@ In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man S
 
 The tile id tables and the grass colour rule were worked out from the open tile data in [117 HD](https://github.com/117HD/RLHD), used under the BSD 2-Clause licence. No code from 117 HD is included.
 
+## More plugins
+
+All free on the Plugin Hub. Click a name to see it, or search for it in RuneLite's Plugin Hub.
+
+| Plugin | What it does |
+|---|---|
+| [Immersive Skilling](https://runelite.net/plugin-hub/show/immersive-skilling) | Logs pile up, catches fly into a basket, ore bounces out and metal comes out red-hot, across every skill. |
+| [Immersive Drops](https://runelite.net/plugin-hub/show/immersive-drops) | A celebration around you for valuable drops, pets and new collection log slots. |
+| [Immersive Pets](https://runelite.net/plugin-hub/show/immersive-pets) | Your pet celebrates level ups, gasps at drops, cheers at bosses and naps when you're AFK. |
+| [Immersive Diaries](https://runelite.net/plugin-hub/show/immersive-diaries) | A burst in each region's style when you finish an Achievement Diary task or tier. |
+| [Immersive Questing](https://runelite.net/plugin-hub/show/immersive-questing) | A golden ceremony when you finish a quest, with your rewards floating down to you. |
+| [Immersive Hitsplats](https://runelite.net/plugin-hub/show/immersive-hitsplats) | Poison bubbles, burn embers and max hit sparks around hitsplats, plus +HP and +Prayer pops. |
+| [Combat & XP Tracker](https://runelite.net/plugin-hub/show/combat-xp-tracker) | Your whole combat session in one panel: kills, loot, profit, luck and Slayer. |
+| [Grindset](https://runelite.net/plugin-hub/show/grindset) | XP/hr, profit per hour and time to level for every skilling method you grind. |
+
 ## Support
 
 These plugins are free and always will be. If one has added something to your game and you'd like to say thanks, you can leave a tip on Ko-fi. Prefer crypto? Add me on Discord: `quantumcat9875`. Tips are never expected, and they don't unlock anything.
