@@ -49,7 +49,7 @@ import net.runelite.api.coords.LocalPoint;
  * FUNCTION:
  * 1. refresh() looks at the objects within radius() once a game tick, names each one with sourceOf(), and
  *    keeps the trees, dead trees, fires, fountains and fungus as Spots with their centre and top. A tree named
- *    just "Tree" is checked by shapeOf(), since the game gives that name to bare trees too.
+ *    just "Tree" or "Pine tree" is checked by shapeOf(), since the game gives those names to bare trees too.
  * 2. spawn() runs every frame and adds particles at each source's rate, from a random spot of that source.
  * WHY: The ground makes the world answer your steps; the scenery makes it move on its own. Reading the objects the
  * game already draws means every tree and torch in the game joins in, with no list of places.
@@ -81,6 +81,10 @@ class Scenery
 	private static final List<String> DEAD_TREE_NAMES = List.of("dead tree", "dying tree");
 	/** The one name the game gives to living and bare trees alike, so its model decides. */
 	private static final String PLAIN_TREE = "tree";
+	/** The name the game gives to pines with needles, bare pine trunks and broken pine stumps alike. */
+	private static final String PINE_TREE = "pine tree";
+	/** The least a pine with needles stands, in local units (a tile); lower ones are stumps with ferns around them. */
+	static final double STANDING_PINE = Ground.TILE_SIZE;
 
 	// Falling leaves.
 	/** Leaves per second for each tree nearby, and the most per second in all. */
@@ -340,7 +344,7 @@ class Scenery
 	private final Client client;
 	// What each object name gives off, so the words are only matched once per name.
 	private final Map<String, Source> sources = new HashMap<>();
-	// What each plain "Tree" object's model says it is, so each shape is only read once.
+	// What the model of each tree checked by its shape says it is, so each shape is only read once.
 	private final Map<Integer, Source> shapes = new HashMap<>();
 	// The last survey, one list per source.
 	private final List<Spot> trees = new ArrayList<>();
@@ -690,11 +694,9 @@ class Scenery
 
 	/**
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
-	 * FUNCTION: Reads the name showing now and looks up what that name gives off (sorting it once per name). A
-	 * plain "Tree" is then checked against its model through shapeFor(), and a dead tree under snow is skipped. If
-	 * it's not NONE,
-	 * builds a Spot at the object's centre with its top from topOf(): a tree with its leaf colours, a dead tree with
-	 * DRY_LEAF and ASH_LEAF.
+	 * FUNCTION: Reads the name showing now and asks sourceFor() what it gives off. If it's not NONE, builds a Spot at
+	 * the object's centre, with its top from topOf(). A tree gets its leaf colours, and a dead tree gets DRY_LEAF and
+	 * ASH_LEAF for its leaves.
 	 * WHY: One place that turns an object into a spot.
 	 * PRE: Client thread.
 	 * POST: spots may grow; the source and shape caches may fill in.
@@ -712,15 +714,7 @@ class Scenery
 		{
 			return;
 		}
-		Source source = sources.computeIfAbsent(name, Scenery::sourceOf);
-		if (source == Source.TREE && name.trim().equalsIgnoreCase(PLAIN_TREE))
-		{
-			source = shapeFor(id, model);
-		}
-		else if (source == Source.DEAD_TREE && shapeFor(id, model) == Source.NONE)
-		{
-			source = Source.NONE;
-		}
+		Source source = sourceFor(name, id, model);
 		if (source == Source.NONE)
 		{
 			return;
@@ -739,6 +733,46 @@ class Scenery
 			colourB = ASH_LEAF;
 		}
 		spots.add(new Spot(source, at.getX(), at.getY(), topOf(source, model), colourA, colourB));
+	}
+
+	/**
+	 * WHAT: What one object gives off, by its name and, for some trees, its shape.
+	 * FUNCTION: Looks up what the name gives off (sorting it once per name). A plain "Tree" is then checked against
+	 * its model through shapeFor(), a "Pine tree" through pineOf(), and a dead tree under snow gives off nothing.
+	 * WHY: The game gives living and bare trees the same names, so the name alone can't tell.
+	 * PRE: Client thread; name isn't null; model may be null.
+	 * POST: The source and shape caches may fill in.
+	 * RETURN: the source, or NONE
+	 * THROWS: Nothing.
+	 */
+	Source sourceFor(String name, int id, Renderable model)
+	{
+		Source source = sources.computeIfAbsent(name, Scenery::sourceOf);
+		String plain = name.trim();
+		if (source == Source.TREE && plain.equalsIgnoreCase(PLAIN_TREE))
+		{
+			return shapeFor(id, model);
+		}
+		if (source == Source.TREE && plain.equalsIgnoreCase(PINE_TREE))
+		{
+			return pineOf(shapeFor(id, model), topOf(source, model));
+		}
+		return source == Source.DEAD_TREE && shapeFor(id, model) == Source.NONE ? Source.NONE : source;
+	}
+
+	/**
+	 * WHAT: What a "Pine tree" gives off.
+	 * FUNCTION: A TREE when its model has needles and stands at least STANDING_PINE tall, otherwise NONE.
+	 * WHY: Around the Chasm of Fire bare trunks and broken stumps are named "Pine tree" too, and leaves fell from
+	 * them. They're burnt wood in a living forest, not haunted trees, so they give off nothing, not even wisps.
+	 * PRE: shape is from shapeFor(); top is in local units.
+	 * POST: Nothing changes.
+	 * RETURN: TREE or NONE
+	 * THROWS: Nothing.
+	 */
+	static Source pineOf(Source shape, double top)
+	{
+		return shape == Source.TREE && top >= STANDING_PINE ? Source.TREE : Source.NONE;
 	}
 
 	/**

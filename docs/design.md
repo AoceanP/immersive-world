@@ -121,6 +121,12 @@ screen shapes out to one tile past the scenery's reach (at least 8 tiles; while 
   (the Grand Exchange's arches), which it still draws (1.9.1).
 - big objects count even when their south-west corner is past the edge of that area (1.9.1).
 - floor tiles the game leaves undrawn (the black void at a cave's edge) never count (1.9.1).
+- the piece laid over an undrawn floor, such as a dock's planks or a ship's deck and sides (1.9.2). Over a drawn floor
+  these are flowers and pebbles, so they're skipped, and so are flat pieces on flat ground on your floor. It must be
+  half a tile nearer than a spot to hide it.
+- everything on the tile under a bridge (1.9.2). The game moves a bridge's deck down a floor and hangs the real ground,
+  with its walls and objects, under it (`Tile.getBridge()`); the Prison of Raeun's cave walls and moored ships' hulls
+  are only there. RuneLite's own hull for such a wall is too high, so its outline is worked out here.
 - raised ground on your floor: bridges (docks) and tiles whose highest corner stands more than half a tile
   above the lowest corner around them (cliffs, mounds). Flat ground and gentle slopes are skipped.
 - the walls, objects and deck tiles of each boat within reach. Each boat is its own world view, measured from
@@ -175,7 +181,9 @@ Dead trees (1.7.0): "Dead tree" and "Dying tree" are dead trees by name. The gam
 from the game's own models, every living "Tree" has a textured canopy or green faces, and every bare one is brown
 or grey bark with no texture. So a tree is alive when at least 3% of the faces it draws are textured or have a hue
 of 9 or more (yellow, green and on round) at saturation 2 or more. A bare tree with 15% or more light grey faces is
-snowy and gives off nothing; any other bare tree is haunted. A "Dead tree" under snow is skipped the same way. The
+snowy and gives off nothing; any other bare tree is haunted. A "Dead tree" under snow is skipped the same way. A
+"Pine tree" is checked too (1.9.2), as bare trunks and stumps by the Chasm of Fire share the name: it drops leaves only
+with needles on it and at least a tile tall, and otherwise, or under snow, gives off nothing, not even wisps. The
 game keeps a model's unlit colours only while a GPU plugin asks for them, so without one the lit colours are read:
 lighting keeps hue and saturation, so leaves are still found, but snow isn't looked for. A model with no colours yet
 counts as alive and is read again next survey. Each dead tree gives off about 0.3 will-o'-wisps, 0.15
@@ -222,7 +230,7 @@ seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
 | `Footsteps.java` | Walkers for you and others; plays steps and shore ripples. |
 | `Caves.java` | Knows whether you're underground; spawns drips, bats, fish and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
-| `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name (bare "Tree"s by shape); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
+| `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name ("Tree"s and "Pine tree"s by shape too); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
 | `Weather.java` | Regions, climates and the hourly fronts; fades between skies; spawns rain around you, off roofed tiles. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |

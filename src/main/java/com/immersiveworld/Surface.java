@@ -46,6 +46,11 @@ final class Surface
 {
 	/** The colour the game gives a tile corner that isn't drawn. */
 	static final int HIDDEN_COLOUR = 12345678;
+	/**
+	 * An overlay that's blue on the minimap but never drawn. Water is laid on it as objects in the Chambers of Xeric,
+	 * and decks are laid on it on Fremennik ships.
+	 */
+	static final int UNDRAWN_OVERLAY = 136;
 	/** The texture id of a tile with no texture. */
 	static final int NO_TEXTURE = -1;
 	/** The texture id of murky swamp water, which is still WATER underfoot but gets fireflies and mist. */
@@ -195,7 +200,8 @@ final class Surface
 
 		// Overlays: water, snow (with the Stranglewood's and Amoxliatl's), sand, grass, dirt paths and grunge, gravel,
 		// wood, stone and brick, lava, carpet.
-		put(OVERLAY_KINDS, Kind.WATER, 6, 7, 41, 104, 128, 136, 151, 156, 158, 196);
+		// Water leaves out UNDRAWN_OVERLAY, which only its place can tell; see Ground.isUndrawnWater().
+		put(OVERLAY_KINDS, Kind.WATER, 6, 7, 41, 104, 128, 151, 156, 158, 196);
 		put(OVERLAY_KINDS, Kind.SNOW, 30, 33, 254, STRANGLEWOOD_SNOW_OVERLAY);
 		putRange(OVERLAY_KINDS, Kind.SNOW, ICE_OVERLAY_FIRST, ICE_OVERLAY_LAST);
 		put(OVERLAY_KINDS, Kind.SAND, 25, 26, 76);

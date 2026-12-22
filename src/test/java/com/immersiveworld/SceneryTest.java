@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.runelite.api.Model;
 import net.runelite.api.Renderable;
@@ -54,6 +55,9 @@ public class SceneryTest
 {
 	/** The dice seed. */
 	private static final long DICE_SEED = 5;
+	/** How tall a full pine and a broken pine stump stand by the Chasm of Fire, in local units. */
+	private static final int TALL_PINE = 890;
+	private static final int PINE_STUMP = 80;
 	/** One frame, in seconds. */
 	private static final double FRAME_SECONDS = 0.02;
 	/** Three seconds of frames. */
@@ -177,6 +181,62 @@ public class SceneryTest
 		assertSame(Scenery.Source.DEAD_TREE, Scenery.shapeOf(tree(BROWN_BARK, LEAF_GREEN).hidden().model()));
 		assertSame(Scenery.Source.NONE, Scenery.shapeOf(tree(GREY_BARK, SNOW_WHITE).model()));
 		assertSame(Scenery.Source.TREE, Scenery.shapeOf(null));
+	}
+
+	/**
+	 * WHAT: Only a standing pine with needles drops leaves.
+	 * FUNCTION: Checks pineOf() for a tall pine with needles, one just tall enough, a low stump with ferns, and bare
+	 * and snowy trunks, which give off nothing at all.
+	 * WHY: Leaves fell from the bare pine trunks by the Chasm of Fire (World #1).
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void barePinesGiveOffNothing()
+	{
+		assertSame(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, TALL_PINE));
+		assertSame(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, Scenery.STANDING_PINE));
+		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.TREE, PINE_STUMP));
+		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.DEAD_TREE, TALL_PINE));
+		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.NONE, TALL_PINE));
+	}
+
+	/**
+	 * WHAT: Trees that share a name are told apart by their shape.
+	 * FUNCTION: Asks sourceFor() about a living, a bare and a cut "Pine tree", a bare "Tree" and a bare "Oak tree",
+	 * each with its own id.
+	 * WHY: Only "Tree" and "Pine tree" are names the game also gives to bare trunks.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void sharedNamesGoByShape()
+	{
+		FakeTree living = tree(BROWN_BARK, LEAF_GREEN);
+		FakeTree bare = tree(BROWN_BARK, BROWN_BARK);
+		assertSame(Scenery.Source.TREE, sourceOf("Pine tree", living, TALL_PINE));
+		assertSame(Scenery.Source.NONE, sourceOf("Pine tree", bare, TALL_PINE));
+		assertSame(Scenery.Source.NONE, sourceOf("Pine tree", living, PINE_STUMP));
+		assertSame(Scenery.Source.DEAD_TREE, sourceOf("Tree", bare, TALL_PINE));
+		assertSame(Scenery.Source.TREE, sourceOf("Oak tree", bare, TALL_PINE));
+	}
+
+	/**
+	 * WHAT: What a tree of a name, shape and height gives off.
+	 * FUNCTION: Asks a new Scenery's sourceFor(), so nothing is remembered from another tree.
+	 * WHY: Used for every tree in sharedNamesGoByShape().
+	 * PRE: tree isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: the source
+	 * THROWS: Nothing.
+	 */
+	private static Scenery.Source sourceOf(String name, FakeTree tree, int height)
+	{
+		return new Scenery(null).sourceFor(name, FIRST_ID, standing(tree, height));
 	}
 
 	/**
@@ -555,8 +615,8 @@ public class SceneryTest
 
 	/**
 	 * WHAT: An object whose model is a made-up tree.
-	 * FUNCTION: A Renderable that answers getModel() with the tree's model and null to everything else.
-	 * WHY: shapeFor() reads the model through the object, as it does in the game.
+	 * FUNCTION: standing() with no height.
+	 * WHY: shapeFor() reads the model through the object, as it does in the game, and never asks its height.
 	 * PRE: tree isn't null.
 	 * POST: Nothing changes.
 	 * RETURN: the object
@@ -564,13 +624,28 @@ public class SceneryTest
 	 */
 	private static Renderable holding(FakeTree tree)
 	{
-		Model model = tree.model();
+		return standing(tree, 0);
+	}
+
+	/**
+	 * WHAT: An object of a height whose model is a made-up tree.
+	 * FUNCTION: A Renderable that answers getModel() with the tree's model, getModelHeight() with the height and null
+	 * to everything else.
+	 * WHY: pineOf() goes by the height too.
+	 * PRE: tree isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: the object
+	 * THROWS: Nothing.
+	 */
+	private static Renderable standing(FakeTree tree, int height)
+	{
+		Map<String, Object> answers = Map.of("getModel", tree.model(), "getModelHeight", height);
 		Class<?>[] types =
 		{
 			Renderable.class
 		};
 		return (Renderable) Proxy.newProxyInstance(SceneryTest.class.getClassLoader(), types,
-			(proxy, method, args) -> method.getName().equals("getModel") ? model : null);
+			(proxy, method, args) -> answers.get(method.getName()));
 	}
 
 	/**

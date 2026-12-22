@@ -35,6 +35,7 @@ import net.runelite.api.Client;
 import net.runelite.api.Constants;
 import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
+import net.runelite.api.GroundObject;
 import net.runelite.api.Model;
 import net.runelite.api.Perspective;
 import net.runelite.api.Point;
@@ -48,6 +49,7 @@ import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.model.Jarvis;
 
 /**
  * WHAT: Knows which walls, objects and raised ground stand between the camera and a spot, so effects
@@ -59,15 +61,18 @@ import net.runelite.api.gameval.VarbitID;
  *    - every wall, wall decoration, game object and floor tile on the floors above yours while the game is
  *      drawing them, and every wall, wall decoration and game object on yours, so roofs and the tops of
  *      tall buildings count;
- *    - every tile of raised ground on your floor (cliffs, mounds, docks and other bridges);
+ *    - every piece laid over a floor the game doesn't draw, such as the planks of a dock or a ship's deck;
+ *    - everything standing under a dock or other bridge, such as the walls of a flooded cave;
+ *    - every tile of raised ground on your floor (cliffs, mounds and bridges with a drawn floor);
  *    - every wall, object and deck tile on the boats nearby, your own included.
  *    On the main map each also keeps where its real shape comes from: the model of a wall, wall decoration or
  *    object, or the corner heights of a floor tile.
  * 2. hides() says whether a spot in the world is covered: its screen point falls inside a kept shape, and the
- *    real surface under that point is nearer the camera than the spot by more than MESH_MARGIN (GROUND_MARGIN
- *    for floor tiles, whose two triangles can sit a little off the game's smoothed ground height). Boats and huge
- *    models, which have no real shape here, use one distance for the whole thing and a margin instead
- *    (DEPTH_MARGIN for walls and objects, GROUND_MARGIN for decks).
+ *    real surface under that point is nearer the camera than the spot by more than MESH_MARGIN (LAID_MARGIN for
+ *    pieces laid over a floor, which you walk on; GROUND_MARGIN for floor tiles, whose two triangles can sit a
+ *    little off the game's smoothed ground height). Boats and huge models, which have no real shape here, use one
+ *    distance for the whole thing and a margin instead (DEPTH_MARGIN for walls and objects, GROUND_MARGIN for
+ *    decks and laid pieces).
  * 3. paint() outlines what was kept, for the Show occluders debug view.
  * WHY: The overlay paints on top of the finished scene, so without this, snow, dust and footprints show through
  * walls, roofs, cliffs and boats. One distance per object let effects leak past tree canopies, pillars, roofs and
@@ -109,6 +114,14 @@ final class Occlusion
 	 * tile), so a spot lying on a surface isn't hidden by that surface.
 	 */
 	static final double MESH_MARGIN = Ground.TILE_SIZE / 4.0;
+	/**
+	 * How much nearer the camera a piece laid over a floor must be than a spot to hide it, in local units (half a
+	 * tile): more than planks are thick, so footprints on a dock stay, and less than docks and decks stand above
+	 * the water, so glints under them go.
+	 */
+	static final double LAID_MARGIN = Ground.TILE_SIZE / 2.0;
+	/** The margin that nothing can beat, for a shape that may only hide things by its real surface. */
+	private static final double NEVER_MARGIN = Double.POSITIVE_INFINITY;
 	/**
 	 * Models with more faces than this use the single distance instead, to keep each frame quick: testing one effect
 	 * against a mesh costs about 10 nanoseconds a face.
@@ -164,8 +177,8 @@ final class Occlusion
 
 	/**
 	 * WHAT: Where to find one occluder's real shape: a model and how it's placed, or a floor tile's corner heights.
-	 * FUNCTION: Holds the renderable (null for a tile), the tile's corner heights (null for a model), and the spot,
-	 * height and turn the game draws it at.
+	 * FUNCTION: Holds the renderable (null for a tile), the tile's corner heights (null for a model), the spot,
+	 * height and turn the game draws it at, and how much nearer than a spot its surface must be to hide it.
 	 * WHY: Projecting every model each frame would double the work, so the shape is only built when an effect
 	 * falls inside the occluder's outline.
 	 * PRE: Not applicable.
@@ -181,17 +194,19 @@ final class Occlusion
 		final int y;
 		final int z;
 		final int orientation;
+		final double margin;
 
 		/**
 		 * WHAT: Makes a source.
 		 * FUNCTION: Stores what it's given.
-		 * WHY: Built by keepModel() and keepTile().
-		 * PRE: Exactly one of renderable and cornerHeights isn't null; cornerHeights holds TILE_CORNERS heights.
+		 * WHY: Built by keepModel(), keepLaid(), outlineOf() and keepTile().
+		 * PRE: Exactly one of renderable and cornerHeights isn't null; cornerHeights holds TILE_CORNERS heights;
+		 * margin is in local units.
 		 * POST: Ready to build.
 		 * RETURN: Not applicable.
 		 * THROWS: Nothing.
 		 */
-		Source(Renderable renderable, float[] cornerHeights, int x, int y, int z, int orientation)
+		Source(Renderable renderable, float[] cornerHeights, int x, int y, int z, int orientation, double margin)
 		{
 			this.renderable = renderable;
 			this.cornerHeights = cornerHeights;
@@ -199,6 +214,7 @@ final class Occlusion
 			this.y = y;
 			this.z = z;
 			this.orientation = orientation;
+			this.margin = margin;
 		}
 	}
 
@@ -470,8 +486,11 @@ final class Occlusion
 	/**
 	 * WHAT: Keeps the walls and objects on one floor within the radius, and its floor tiles when it's above yours.
 	 * FUNCTION: Walks the tiles within radius of (sceneX, sceneY). Each tile the game is drawing (isDrawn()) goes
-	 * to collectTile(), and on a floor above yours each floored one is also kept through keepTile().
-	 * WHY: The same walk serves every floor drawn; flat roofs and upper floors are floor tiles, not objects.
+	 * to collectTile() and keepLaid(), with the tile under it when it's a bridge, and on a floor above yours each
+	 * floored one is also kept through keepTile().
+	 * WHY: The same walk serves every floor drawn; flat roofs and upper floors are floor tiles, not objects. Under a
+	 * bridge the game moves the deck down a floor and hangs the real ground, with its walls and objects, below it, so
+	 * the walls of flooded caves and the hulls of moored ships are only found there.
 	 * PRE: Client thread, while rendering; level isn't null; top is the highest floor the game is drawing; settings
 	 * may be null.
 	 * POST: Occluders may be added.
@@ -490,7 +509,14 @@ final class Occlusion
 				Tile tile = level[x][y];
 				if (tile != null && isDrawn(settings, floor, tile.getRenderLevel(), top, x, y))
 				{
-					collectTile(tile, null, fromX, fromY);
+					collectTile(tile, null, false, fromX, fromY);
+					keepLaid(tile, above || rises(settings, floor, x, y));
+					Tile under = tile.getBridge();
+					if (under != null)
+					{
+						collectTile(under, null, true, fromX, fromY);
+						keepLaid(under, true);
+					}
 					if (above && hasFloor(tile))
 					{
 						keepTile(tile, floor, null);
@@ -506,34 +532,36 @@ final class Occlusion
 	 * people standing there, objects with no location and objects that aren't firstTile() here (so a big object
 	 * is kept once, even when its south-west corner is outside the walk); keep() drops shapes off the canvas. On
 	 * the main map each keeps its model, placed as the game draws it (walls and decorations unturned, decorations
-	 * moved by their offsets, objects turned by their model orientation). On a boat, distances are measured from
-	 * where the boat puts them on the main map.
-	 * WHY: Walls, banners, buildings and boats are what effects show through.
-	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map; (fromX, fromY) is the
-	 * walk's south-west tile.
+	 * moved by their offsets, objects turned by their model orientation). A wall under a bridge gets its shapes from
+	 * outlineOf(). On a boat, distances are measured from where the boat puts them on the main map.
+	 * WHY: Walls, banners, buildings, docks and boats are what effects show through. RuneLite works out a wall's
+	 * hull at the height of the floor you'd stand on there. On a bridge that's the deck, which is too high for a
+	 * wall under it.
+	 * PRE: Client thread, while rendering; tile isn't null; boat is null for the main map; under is true for a tile
+	 * hanging under a bridge; (fromX, fromY) is the walk's south-west tile.
 	 * POST: Occluders may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void collectTile(Tile tile, WorldEntity boat, int fromX, int fromY)
+	private void collectTile(Tile tile, WorldEntity boat, boolean under, int fromX, int fromY)
 	{
 		WallObject wall = tile.getWallObject();
 		if (wall != null && wall.getLocalLocation() != null)
 		{
 			double depth = depthOf(wall.getLocalLocation(), boat);
-			keepModel(wall.getConvexHull(), depth, boat, wall.getRenderable1(), wall.getX(), wall.getY(),
-				wall.getZ(), 0);
-			keepModel(wall.getConvexHull2(), depth, boat, wall.getRenderable2(), wall.getX(), wall.getY(),
-				wall.getZ(), 0);
+			Shape front = under ? outlineOf(wall, wall.getRenderable1()) : wall.getConvexHull();
+			Shape side = under ? outlineOf(wall, wall.getRenderable2()) : wall.getConvexHull2();
+			keepModel(front, depth, under, boat, wall.getRenderable1(), wall.getX(), wall.getY(), wall.getZ(), 0);
+			keepModel(side, depth, under, boat, wall.getRenderable2(), wall.getX(), wall.getY(), wall.getZ(), 0);
 		}
 		DecorativeObject decoration = tile.getDecorativeObject();
 		if (decoration != null && decoration.getLocalLocation() != null)
 		{
 			double depth = depthOf(decoration.getLocalLocation(), boat);
-			keepModel(decoration.getConvexHull(), depth, boat, decoration.getRenderable(),
+			keepModel(decoration.getConvexHull(), depth, under, boat, decoration.getRenderable(),
 				decoration.getX() + decoration.getXOffset(), decoration.getY() + decoration.getYOffset(),
 				decoration.getZ(), 0);
-			keepModel(decoration.getConvexHull2(), depth, boat, decoration.getRenderable2(),
+			keepModel(decoration.getConvexHull2(), depth, under, boat, decoration.getRenderable2(),
 				decoration.getX() + decoration.getXOffset2(), decoration.getY() + decoration.getYOffset2(),
 				decoration.getZ(), 0);
 		}
@@ -549,7 +577,7 @@ final class Occlusion
 			if (min != null && object.getLocalLocation() != null && !(object.getRenderable() instanceof Actor)
 				&& firstTile(here.getX(), here.getY(), min.getX(), min.getY(), fromX, fromY))
 			{
-				keepModel(object.getConvexHull(), depthOf(object.getLocalLocation(), boat), boat,
+				keepModel(object.getConvexHull(), depthOf(object.getLocalLocation(), boat), under, boat,
 					object.getRenderable(), object.getX(), object.getY(), object.getZ(), object.getModelOrientation());
 			}
 		}
@@ -558,24 +586,113 @@ final class Occlusion
 	/**
 	 * WHAT: Keeps one wall, decoration or object, with its model on the main map.
 	 * FUNCTION: On the main map, keeps the shape with a Source for the renderable at (x, y), height z and turned by
-	 * orientation; on a boat, or with no renderable, keeps the shape with the depth alone.
-	 * WHY: The boat's own world view moves its models, so their real shape can't be placed on the main map here.
-	 * PRE: Client thread, while rendering; boat is null for the main map.
+	 * orientation; on a boat, or with no renderable, keeps the shape with the depth alone. Under a bridge the depth
+	 * alone never hides anything.
+	 * WHY: The boat's own world view moves its models, so their real shape can't be placed on the main map here. The
+	 * depth doesn't know about height, so a huge model under a bridge would hide what's on the bridge.
+	 * PRE: Client thread, while rendering; boat is null for the main map; under is true for a tile under a bridge.
 	 * POST: An occluder may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void keepModel(Shape shape, double depth, WorldEntity boat, Renderable renderable, int x, int y, int z,
-		int orientation)
+	private void keepModel(Shape shape, double depth, boolean under, WorldEntity boat, Renderable renderable, int x,
+		int y, int z, int orientation)
 	{
-		Source source = boat == null && renderable != null ? new Source(renderable, null, x, y, z, orientation) : null;
-		keep(shape, depth, DEPTH_MARGIN, source);
+		Source source = boat == null && renderable != null
+			? new Source(renderable, null, x, y, z, orientation, MESH_MARGIN) : null;
+		keep(shape, depth, under ? NEVER_MARGIN : DEPTH_MARGIN, source);
+	}
+
+	/**
+	 * WHAT: Keeps the piece laid over a tile's floor, when the game doesn't draw the floor itself.
+	 * FUNCTION: On a tile with a ground object and no drawn floor (hasFloor()), keeps the object's shape with a
+	 * Source for its model and LAID_MARGIN, or with GROUND_MARGIN and its depth alone when the model is too big for a
+	 * mesh. On flat ground, only a piece that stands taller than LAID_MARGIN is kept.
+	 * WHY: Docks, ship decks and hull sides are ground objects over a floor that's never drawn, so without this
+	 * glints on the water behind and under them show through. Over a drawn floor they're flowers and pebbles, which
+	 * hide nothing worth the work. Neither do flat pieces on flat ground, and some places have thousands of them.
+	 * PRE: Client thread, while rendering; tile isn't null and is on the main map; rises is true when the tile stands
+	 * above what's around or under it.
+	 * POST: An occluder may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void keepLaid(Tile tile, boolean rises)
+	{
+		GroundObject laid = tile.getGroundObject();
+		if (laid == null || laid.getLocalLocation() == null || hasFloor(tile))
+		{
+			return;
+		}
+		Renderable renderable = laid.getRenderable();
+		if (!rises && (renderable == null || renderable.getModelHeight() <= LAID_MARGIN))
+		{
+			return;
+		}
+		Source source = renderable == null ? null
+			: new Source(renderable, null, laid.getX(), laid.getY(), laid.getZ(), 0, LAID_MARGIN);
+		keep(laid.getConvexHull(), depthOf(laid.getLocalLocation(), null), GROUND_MARGIN, source);
+	}
+
+	/**
+	 * WHAT: The outline on screen of one half of a wall, at the wall's own height.
+	 * FUNCTION: Projects the model where the game draws it, as RuneLite does for other walls, and wraps a convex hull
+	 * around the corners.
+	 * WHY: See collectTile(): RuneLite's own hull is too high for a wall under a bridge.
+	 * PRE: Client thread, while rendering, after collect() set the view; wall isn't null; renderable may be null.
+	 * POST: Nothing changes.
+	 * RETURN: the outline, or null with no model, a model too big or fewer than three corners before the camera
+	 * THROWS: Nothing.
+	 */
+	private Shape outlineOf(WallObject wall, Renderable renderable)
+	{
+		Model model = modelOf(renderable);
+		if (model == null)
+		{
+			return null;
+		}
+		int count = model.getVerticesCount();
+		int[] screenX = new int[count];
+		int[] screenY = new int[count];
+		Perspective.modelToCanvas(client, view, count, wall.getX(), wall.getY(), wall.getZ(), 0, model.getVerticesX(),
+			model.getVerticesZ(), model.getVerticesY(), screenX, screenY);
+		return Jarvis.convexHull(screenX, screenY);
+	}
+
+	/**
+	 * WHAT: The model something shows now, if a mesh can be made of it.
+	 * FUNCTION: The renderable itself when it's a model, otherwise what it gives; none past MAX_MESH_FACES faces.
+	 * WHY: Shared by build() and outlineOf().
+	 * PRE: Client thread; renderable may be null.
+	 * POST: Nothing changes.
+	 * RETURN: the model, or null when there's none or it's too big
+	 * THROWS: Nothing.
+	 */
+	private static Model modelOf(Renderable renderable)
+	{
+		Model model = renderable == null || renderable instanceof Model ? (Model) renderable : renderable.getModel();
+		return model == null || model.getFaceCount() > MAX_MESH_FACES ? null : model;
+	}
+
+	/**
+	 * WHAT: Whether a tile on a floor stands above what's around or under it.
+	 * FUNCTION: It does when it's a bridge on the ground floor, or when raised() says so.
+	 * WHY: Flat ground can't hide anything, so its tiles and the pieces laid on it are skipped to save work.
+	 * PRE: collect() set heights, which may be null; settings may be null; (x, y) is a scene tile.
+	 * POST: Nothing changes.
+	 * RETURN: true when it rises
+	 * THROWS: Nothing.
+	 */
+	private boolean rises(byte[][][] settings, int floor, int x, int y)
+	{
+		return heights != null && floor < heights.length
+			&& ((floor == 0 && isBridge(settings, x, y)) || raised(heights[floor], x, y));
 	}
 
 	/**
 	 * WHAT: Keeps the raised ground on your floor within the radius.
-	 * FUNCTION: Keeps each tile with a floor that is a bridge (docks and the like) or that raised() says stands
-	 * above the ground around it.
+	 * FUNCTION: Keeps each tile with a floor that rises(): a bridge (docks and the like), or one that stands above the
+	 * ground around it.
 	 * WHY: Cliffs, mounds and docks hide what's behind them; flat ground never can, so it's skipped to save work.
 	 * PRE: Client thread, while rendering; plane is within the scene.
 	 * POST: Occluders may be added.
@@ -586,17 +703,12 @@ final class Occlusion
 	{
 		byte[][][] settings = view.getTileSettings();
 		Tile[][] level = scene.getTiles()[plane];
-		if (heights == null || plane >= heights.length)
-		{
-			return;
-		}
 		for (int x = Math.max(0, sceneX - radius); x <= sceneX + radius && x < level.length; x++)
 		{
 			for (int y = Math.max(0, sceneY - radius); y <= sceneY + radius && y < level[x].length; y++)
 			{
 				Tile tile = level[x][y];
-				if (tile != null && hasFloor(tile)
-					&& ((plane == 0 && isBridge(settings, x, y)) || raised(heights[plane], x, y)))
+				if (tile != null && hasFloor(tile) && rises(settings, plane, x, y))
 				{
 					keepTile(tile, plane, null);
 				}
@@ -657,7 +769,7 @@ final class Occlusion
 				if (tile != null)
 				{
 					// A boat's whole deck is walked, so its walk starts at the deck's corner.
-					collectTile(tile, boat, DECK_CORNER, DECK_CORNER);
+					collectTile(tile, boat, false, DECK_CORNER, DECK_CORNER);
 					if (hasFloor(tile))
 					{
 						keepTile(tile, plane, boat);
@@ -832,7 +944,7 @@ final class Occlusion
 		int y = tile.getSceneLocation().getY();
 		float[] corners = boat == null ? tileCorners(heights, view.getTileSettings(), floor, x, y) : null;
 		Source source = corners == null ? null
-			: new Source(null, corners, x * Ground.TILE_SIZE, y * Ground.TILE_SIZE, 0, 0);
+			: new Source(null, corners, x * Ground.TILE_SIZE, y * Ground.TILE_SIZE, 0, 0, GROUND_MARGIN);
 		keep(Perspective.getCanvasTileAreaPoly(client, at, 1, 1, floor, 0), depthOf(at, boat), GROUND_MARGIN,
 			source);
 	}
@@ -959,8 +1071,8 @@ final class Occlusion
 		}
 		else
 		{
-			Model model = source.renderable instanceof Model ? (Model) source.renderable : source.renderable.getModel();
-			if (model == null || model.getFaceCount() > MAX_MESH_FACES)
+			Model model = modelOf(source.renderable);
+			if (model == null)
 			{
 				return null;
 			}
@@ -1055,9 +1167,9 @@ final class Occlusion
 	 * WHAT: Whether an effect at (x, y), z above the ground and drawn at a screen point, is behind a wall, object,
 	 * roof, raised ground or boat.
 	 * FUNCTION: For each occluder whose box and shape hold the screen point: when it has a mesh, it hides the
-	 * effect if a drawn face over the point is nearer the camera than the effect by more than its margin (MESH_MARGIN
-	 * for models, GROUND_MARGIN for floor tiles); without one, if the occluder is nearer by more than its margin. The
-	 * effect's own distance is worked out once, the first time it's needed.
+	 * effect if a drawn face over the point is nearer the camera than the effect by more than its source's margin;
+	 * without one, if the occluder is nearer by more than its own margin. The effect's own distance is worked out
+	 * once, the first time it's needed.
 	 * WHY: Effects behind walls, roofs, cliffs and boats shouldn't show through them, and effects in front of big
 	 * things (beside a pillar, under a canopy's edge) shouldn't vanish.
 	 * PRE: Called after collect() this frame. (x, y) are local units, z is local units above the ground;
@@ -1089,8 +1201,7 @@ final class Occlusion
 			{
 				away = distanceOf(x, y, z);
 			}
-			double meshMargin = occluder.source.cornerHeights == null ? MESH_MARGIN : GROUND_MARGIN;
-			if (mesh.covers(screenX, screenY, away - meshMargin))
+			if (mesh.covers(screenX, screenY, away - occluder.source.margin))
 			{
 				return true;
 			}

@@ -93,8 +93,9 @@ public class SurfaceTest
 	/**
 	 * WHAT: Known textures and ids win, in the order texture, overlay, underlay.
 	 * FUNCTION: Checks water and lava textures beat any id, overlays beat underlays, known underlays beat colour,
-	 * and carpet and empty tiles are NONE.
-	 * WHY: Exact data must never be overruled by a colour guess.
+	 * and carpet, empty tiles and the undrawn deck of a Fremennik ship are NONE.
+	 * WHY: Exact data must never be overruled by a colour guess, and glints twinkled on the ships' decks because
+	 * their floor was listed as water (World #1).
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: Nothing.
@@ -117,6 +118,8 @@ public class SurfaceTest
 		assertEquals(Surface.Kind.GRASS, Surface.classify(GRASS_UNDERLAY, UNKNOWN_OVERLAY, dirtColour,
 			Surface.NO_TEXTURE));
 		assertEquals(Surface.Kind.NONE, Surface.classify(0, 0, green, Surface.NO_TEXTURE));
+		assertEquals(Surface.Kind.NONE, Surface.classify(0, Surface.UNDRAWN_OVERLAY, Surface.HIDDEN_COLOUR,
+			Surface.NO_TEXTURE));
 		assertEquals(Surface.Kind.NONE, Surface.classify(BLENDED_UNDERLAY, 0, Surface.HIDDEN_COLOUR,
 			Surface.NO_TEXTURE));
 	}

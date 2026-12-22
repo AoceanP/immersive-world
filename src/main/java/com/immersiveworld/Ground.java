@@ -54,6 +54,8 @@ class Ground
 {
 	/** Local units per tile. */
 	static final int TILE_SIZE = 128;
+	/** The mark in a tile's settings for a tile nobody can walk on. RuneLite has no name for it. */
+	static final int BLOCKED_FLAG = 1;
 
 	private final Client client;
 
@@ -226,7 +228,7 @@ class Ground
 	 * than the scene, so the offset is half the difference.
 	 * 2. Colour comes from the south-west corner of the tile's paint, or the first drawn triangle of a shaped tile;
 	 * texture from the paint or the first textured triangle.
-	 * 3. Surface.classify() turns it into a kind.
+	 * 3. Surface.classify() turns it into a kind, unless isUndrawnWater() knows better.
 	 * WHY: One place that knows how to read a tile, shared by the cache and the debug grid.
 	 * PRE: Client thread; view isn't null.
 	 * POST: Nothing changes.
@@ -277,8 +279,28 @@ class Ground
 			reading.hsl = firstDrawn(model.getTriangleColorA());
 			reading.texture = firstTexture(model.getTriangleTextureId());
 		}
-		reading.kind = Surface.classify(reading.underlay, reading.overlay, reading.hsl, reading.texture);
+		boolean isWater = reading.overlay == Surface.UNDRAWN_OVERLAY
+			&& isUndrawnWater(view.getTileSettings(), level, sceneX, sceneY);
+		reading.kind = isWater ? Surface.Kind.WATER
+			: Surface.classify(reading.underlay, reading.overlay, reading.hsl, reading.texture);
 		return reading;
+	}
+
+	/**
+	 * WHAT: Whether a tile with UNDRAWN_OVERLAY is water.
+	 * FUNCTION: It is when it isn't a bridge and nobody can walk on it (BLOCKED_FLAG in its settings).
+	 * WHY: The Chambers of Xeric lay their water on this overlay as objects, and it's always blocked. Ships lay their
+	 * decks on it, and those are bridges or can be walked on, so glints twinkled on a ship's planks (World #1).
+	 * PRE: None; settings may be null; (x, y) is a scene tile.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's water; false outside the scene
+	 * THROWS: Nothing.
+	 */
+	static boolean isUndrawnWater(byte[][][] settings, int level, int x, int y)
+	{
+		return settings != null && level >= 0 && level < settings.length && x >= 0 && x < settings[level].length
+			&& y >= 0 && y < settings[level][x].length && (settings[level][x][y] & BLOCKED_FLAG) != 0
+			&& !Occlusion.isBridge(settings, x, y);
 	}
 
 	/**
