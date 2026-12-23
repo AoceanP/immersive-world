@@ -443,6 +443,104 @@ class Ambience
 	}
 
 	/**
+	 * WHAT: How much of the ground here is snow.
+	 * FUNCTION: The snow share from the last survey.
+	 * WHY: The HD look snows harder the more snow there is, as spawn() does.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the share, 0 to 1
+	 * THROWS: Nothing.
+	 */
+	double getSnowShare()
+	{
+		return snowShare;
+	}
+
+	/**
+	 * WHAT: Whether the ground here is sandy enough for sand to blow.
+	 * FUNCTION: The sand share against SAND_SHARE.
+	 * WHY: The HD look asks the same question as spawn().
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when sandy
+	 * THROWS: Nothing.
+	 */
+	boolean isSandy()
+	{
+		return sandShare >= SAND_SHARE;
+	}
+
+	/**
+	 * WHAT: Whether the ground here is green enough for a meadow.
+	 * FUNCTION: The grass share against GRASS_SHARE.
+	 * WHY: The HD look asks the same question as spawn().
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when grassy
+	 * THROWS: Nothing.
+	 */
+	boolean isGrassy()
+	{
+		return grassShare >= GRASS_SHARE;
+	}
+
+	/**
+	 * WHAT: Whether this is a room.
+	 * FUNCTION: The indoor share against INDOOR_SHARE.
+	 * WHY: The HD look asks the same question as spawn().
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when indoors
+	 * THROWS: Nothing.
+	 */
+	boolean isIndoors()
+	{
+		return indoorShare >= INDOOR_SHARE;
+	}
+
+	/**
+	 * WHAT: The centres of the lava tiles from the last survey.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look puts embers and bubbles on them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the tile centres, in local units
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getLava()
+	{
+		return Collections.unmodifiableList(lava);
+	}
+
+	/**
+	 * WHAT: The centres of the swamp water tiles from the last survey.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look puts fireflies and mist on them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the tile centres, in local units
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getSwamp()
+	{
+		return Collections.unmodifiableList(swamp);
+	}
+
+	/**
+	 * WHAT: The centres of the tiles under a roof from the last survey.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look puts dust in the light on them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the tile centres, in local units
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getRoofed()
+	{
+		return Collections.unmodifiableList(roofed);
+	}
+
+	/**
 	 * WHAT: Sets how far the ambience reaches.
 	 * FUNCTION: Stores the scale; surveyRadius(), spawnArea(), area() and perFrame() follow it.
 	 * WHY: The Particle range setting, read once a tick by the plugin.

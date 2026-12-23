@@ -33,7 +33,7 @@ import net.runelite.client.config.Units;
 
 /**
  * WHAT: Settings for Immersive World.
- * FUNCTION: The sections (each a @ConfigSection) group them:
+ * FUNCTION: The HD look switch comes first, above the sections (each a @ConfigSection), which group the rest:
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
  * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath, indoor dust and rain;
  * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp and cave life, haunted dead trees;
@@ -203,6 +203,23 @@ public interface ImmersiveWorldConfig extends Config
 	String DEBUG_SECTION = "debug";
 
 	/**
+	 * WHAT: Whether everything shows in the HD look.
+	 * FUNCTION: A switch, on by default, at the very top of the settings.
+	 * WHY: Off brings back the original look exactly as it was. Every other setting works in both.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when on
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "hdLook", name = "HD look",
+		description = "Smoother and more detailed effects, all moved by one wind. Off brings back the original look",
+		position = -1)
+	default boolean hdLook()
+	{
+		return true;
+	}
+
+	/**
 	 * WHAT: Whether footsteps kick up the ground.
 	 * FUNCTION: A switch, on by default.
 	 * WHY: The main effect: grass flecks, dust, snow powder, grit and splashes.
@@ -228,7 +245,8 @@ public interface ImmersiveWorldConfig extends Config
 	 * RETURN: true to leave them
 	 * THROWS: Nothing.
 	 */
-	@ConfigItem(keyName = "footprints", name = "Footprints", description = "Prints in snow and sand that fade",
+	@ConfigItem(keyName = "footprints", name = "Footprints",
+		description = "Prints in snow and sand that fade. The HD look adds faint ones on dirt",
 		section = FOOTSTEPS_SECTION, position = 2)
 	default boolean footprints()
 	{

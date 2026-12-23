@@ -25,6 +25,7 @@
 package com.immersiveworld;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -273,6 +274,20 @@ class Caves
 	}
 
 	/**
+	 * WHAT: The pool middles from the last survey.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look's fish leap from the same pools.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the tile centres, in local units
+	 * THROWS: Nothing.
+	 */
+	List<double[]> getPool()
+	{
+		return Collections.unmodifiableList(pool);
+	}
+
+	/**
 	 * WHAT: A whole-tile key for a spot.
 	 * FUNCTION: Its tile x times TILE_KEY_SPAN plus its tile y.
 	 * WHY: Lets survey() look up a neighbour tile at once.
@@ -371,6 +386,58 @@ class Caves
 				tile[1] - Math.sin(heading) * back, heading, Particles.FISH_LEAP_SECONDS + FISH_SPLASH_SECONDS,
 				(float) (FISH_SIZE * species.size), species.belly, species.ordinal());
 		}
+		swim(particles, ambience, x, y, pace);
+		riseDue = pool.isEmpty() ? 0 : riseDue + poolRate(RISES_PER_TILE, RISE_MAX_RATE, ambience) * pace;
+		for (int i = 0; riseDue >= 1 && i < most; i++, riseDue--)
+		{
+			double[] tile = poolTile(particles, x, y, reach);
+			if (tile == null)
+			{
+				continue;
+			}
+			particles.single(Particles.Kind.RISE, tile[0] + particles.between(-RISE_REACH, RISE_REACH),
+				tile[1] + particles.between(-RISE_REACH, RISE_REACH), 0, RISE_SECONDS, RISE_SIZE, RISE_COLOUR);
+		}
+	}
+
+	/**
+	 * WHAT: Adds only the fish that swim under the surface.
+	 * FUNCTION: Checks the same things as spawn(), then swim().
+	 * WHY: The HD look has its own drips, bats, mist and leaps, but shows the same fish swimming.
+	 * PRE: As spawn().
+	 * POST: Swimmers may be added; every other timer is left alone.
+	 * RETURN: Nothing.
+	 * THROWS: NullPointerException if particles or ambience is null.
+	 */
+	void swimmers(Particles particles, boolean on, Ambience ambience, double x, double y, double dt, double amount)
+	{
+		Checks.notNull(particles, "particles");
+		Checks.notNull(ambience, "ambience");
+		if (!on || !underground)
+		{
+			swimDue = 0;
+			return;
+		}
+		if (Ambience.hasAmbientRoom(particles))
+		{
+			swim(particles, ambience, x, y, amount * (dt > 0 ? Math.min(dt, Particles.MAX_STEP) : 0));
+		}
+	}
+
+	/**
+	 * WHAT: Adds this frame's swimmers.
+	 * FUNCTION: Starts a fish of a random species circling under the surface around a random pool middle, at the rate
+	 * from poolRate(). A middle past the spawn area is skipped.
+	 * WHY: Shared by both looks.
+	 * PRE: Client thread; pace is seconds times the Particle density.
+	 * POST: Swimmers may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void swim(Particles particles, Ambience ambience, double x, double y, double pace)
+	{
+		double reach = ambience.spawnArea();
+		int most = ambience.perFrame();
 		swimDue = pool.isEmpty() ? 0 : swimDue + poolRate(SWIMMERS_PER_TILE, SWIMMER_MAX_RATE, ambience) * pace;
 		for (int i = 0; swimDue >= 1 && i < most; i++, swimDue--)
 		{
@@ -382,17 +449,6 @@ class Caves
 			FishSpecies species = pickSpecies(particles);
 			particles.swimmer(tile[0], tile[1], particles.between(SWIM_SHORT, SWIM_LONG),
 				(float) (FISH_SIZE * species.size * SWIMMER_SIZE), species.back, species.ordinal());
-		}
-		riseDue = pool.isEmpty() ? 0 : riseDue + poolRate(RISES_PER_TILE, RISE_MAX_RATE, ambience) * pace;
-		for (int i = 0; riseDue >= 1 && i < most; i++, riseDue--)
-		{
-			double[] tile = poolTile(particles, x, y, reach);
-			if (tile == null)
-			{
-				continue;
-			}
-			particles.single(Particles.Kind.RISE, tile[0] + particles.between(-RISE_REACH, RISE_REACH),
-				tile[1] + particles.between(-RISE_REACH, RISE_REACH), 0, RISE_SECONDS, RISE_SIZE, RISE_COLOUR);
 		}
 	}
 
@@ -428,7 +484,7 @@ class Caves
 
 	/**
 	 * WHAT: Picks a fish species at random, the common ones more often.
-	 * FUNCTION: Rolls a number up to FishSpecies.TOTAL_WEIGHT and walks the list until it's used up.
+	 * FUNCTION: Rolls a number up to FishSpecies.TOTAL_WEIGHT and asks speciesFor().
 	 * WHY: A pool of all one fish looks fake; rare glowfish are a nice surprise.
 	 * PRE: Client thread.
 	 * POST: Uses one random number.
@@ -438,11 +494,25 @@ class Caves
 	static FishSpecies pickSpecies(Particles particles)
 	{
 		Checks.notNull(particles, "particles");
-		double roll = particles.between(0, FishSpecies.TOTAL_WEIGHT);
+		return speciesFor(particles.between(0, FishSpecies.TOTAL_WEIGHT));
+	}
+
+	/**
+	 * WHAT: The species a roll lands on.
+	 * FUNCTION: Walks the list, taking each weight off the roll until it's used up.
+	 * WHY: Both looks roll their own dice.
+	 * PRE: roll is from 0 up to FishSpecies.TOTAL_WEIGHT.
+	 * POST: Nothing changes.
+	 * RETURN: the species
+	 * THROWS: Nothing.
+	 */
+	static FishSpecies speciesFor(double roll)
+	{
+		double left = roll;
 		for (FishSpecies species : FishSpecies.ALL_SPECIES)
 		{
-			roll -= species.weight;
-			if (roll < 0)
+			left -= species.weight;
+			if (left < 0)
 			{
 				return species;
 			}

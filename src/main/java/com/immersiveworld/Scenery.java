@@ -25,6 +25,7 @@
 package com.immersiveworld;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -83,6 +84,13 @@ class Scenery
 	private static final String PLAIN_TREE = "tree";
 	/** The name the game gives to pines with needles, bare pine trunks and broken pine stumps alike. */
 	private static final String PINE_TREE = "pine tree";
+	/** Trees the original look leaves alone, as their names don't end in "tree": "Pine", "Palm" and "Jungle palm". */
+	private static final String PINE_NAME = "pine";
+	private static final String PALM_NAME = "palm";
+	/** Palms in pots are too small to drop fronds. */
+	private static final String POTTED_WORD = "potted";
+	/** The height the game reports for a model it hasn't measured yet. It isn't a real height. */
+	static final int UNMEASURED_HEIGHT = 1000;
 	/** The least a pine with needles stands, in local units (a tile); lower ones are stumps with ferns around them. */
 	static final double STANDING_PINE = Ground.TILE_SIZE;
 
@@ -320,11 +328,13 @@ class Scenery
 		// Two colours to pick between, such as two shades of leaf.
 		final int colourA;
 		final int colourB;
+		// What only the HD look needs, or null while it's off.
+		final Detail detail;
 
 		/**
-		 * WHAT: Makes a spot.
-		 * FUNCTION: Stores every value given.
-		 * WHY: refresh() and tests build these.
+		 * WHAT: Makes a spot for the original look.
+		 * FUNCTION: The full constructor, with no detail.
+		 * WHY: Only the HD look needs the detail.
 		 * PRE: source isn't null; top is above 0.
 		 * POST: Not applicable.
 		 * RETURN: Not applicable.
@@ -332,6 +342,21 @@ class Scenery
 		 */
 		Spot(Source source, double x, double y, double top, int colourA, int colourB)
 		{
+			this(source, x, y, top, colourA, colourB, null);
+		}
+
+		/**
+		 * WHAT: Makes a spot.
+		 * FUNCTION: Stores every value given.
+		 * WHY: refresh() and tests build these.
+		 * PRE: source isn't null; top is above 0; detail may be null.
+		 * POST: Not applicable.
+		 * RETURN: Not applicable.
+		 * THROWS: NullPointerException if source is null; IllegalArgumentException if top isn't above 0.
+		 */
+		Spot(Source source, double x, double y, double top, int colourA, int colourB, Detail detail)
+		{
+			this.detail = detail;
 			this.source = Checks.notNull(source, "source");
 			this.x = x;
 			this.y = y;
@@ -341,11 +366,45 @@ class Scenery
 		}
 	}
 
+	/**
+	 * WHAT: What was measured of one object, and what it looked like then.
+	 * FUNCTION: Holds the name, the height and the detail.
+	 * WHY: Tells detailFor() when an object has changed and must be measured again.
+	 * PRE: Nothing is null.
+	 * POST: Not applicable; it never changes once made.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	private static final class Measured
+	{
+		private final String name;
+		private final double top;
+		private final Detail detail;
+
+		/**
+		 * WHAT: Makes one.
+		 * FUNCTION: Stores what it's given.
+		 * WHY: detailFor() makes one for each object it measures.
+		 * PRE: Nothing is null.
+		 * POST: Not applicable.
+		 * RETURN: Not applicable.
+		 * THROWS: Nothing.
+		 */
+		Measured(String name, double top, Detail detail)
+		{
+			this.name = name;
+			this.top = top;
+			this.detail = detail;
+		}
+	}
+
 	private final Client client;
 	// What each object name gives off, so the words are only matched once per name.
 	private final Map<String, Source> sources = new HashMap<>();
 	// What the model of each tree checked by its shape says it is, so each shape is only read once.
 	private final Map<Integer, Source> shapes = new HashMap<>();
+	// What the HD look measured of each object, so each model is only measured once.
+	private final Map<Integer, Measured> measured = new HashMap<>();
 	// The last survey, one list per source.
 	private final List<Spot> trees = new ArrayList<>();
 	private final List<Spot> deadTrees = new ArrayList<>();
@@ -354,6 +413,8 @@ class Scenery
 	private final List<Spot> fungi = new ArrayList<>();
 	/** The Particle range as a scale, 1 being normal. */
 	private double range = 1;
+	/** Whether the HD look is on, so spots carry a Detail and pines and palms named just that count as trees. */
+	private boolean hdLook;
 	// Spawn timers: part-particles carried from frame to frame, so slow rates still add up.
 	private double leafDue;
 	private double treeDripDue;
@@ -510,7 +571,7 @@ class Scenery
 
 	/**
 	 * WHAT: Forgets the survey and timers.
-	 * FUNCTION: Empties the spot lists and zeroes the timers; the source and shape caches stay, read once each.
+	 * FUNCTION: Empties the spot lists and zeroes the timers; what was read from names and models stays.
 	 * WHY: After a new area loads, the old spots are wrong.
 	 * PRE: Client thread.
 	 * POST: Nothing spawns until the next refresh().
@@ -571,6 +632,118 @@ class Scenery
 	void setRange(double scale)
 	{
 		range = Checks.above(scale, 0, "scale");
+	}
+
+	/**
+	 * WHAT: Says whether the HD look is on.
+	 * FUNCTION: Stores it for the next refresh().
+	 * WHY: The original look must stay as it was, so only the HD look finds more trees and works out their details.
+	 * PRE: Client thread.
+	 * POST: The next refresh() follows it.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	void setHdLook(boolean on)
+	{
+		hdLook = on;
+	}
+
+	/**
+	 * WHAT: Whether the last survey was made for the HD look.
+	 * FUNCTION: Every spot of such a survey has a detail, so it only looks at the first of each list.
+	 * WHY: For a moment after the HD look is turned on, the survey may still be an old one.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when no spot lacks a detail
+	 * THROWS: Nothing.
+	 */
+	boolean isDetailed()
+	{
+		return hasDetail(trees) && hasDetail(deadTrees) && hasDetail(fires) && hasDetail(fountains) && hasDetail(fungi);
+	}
+
+	/**
+	 * WHAT: Whether one list of spots has details.
+	 * FUNCTION: Looks at the first.
+	 * WHY: Helps isDetailed().
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when it has, or when it's empty
+	 * THROWS: Nothing.
+	 */
+	private static boolean hasDetail(List<Spot> spots)
+	{
+		return spots.isEmpty() || spots.get(0).detail != null;
+	}
+
+	/**
+	 * WHAT: The living trees near you.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look drops their leaves.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the spots
+	 * THROWS: Nothing.
+	 */
+	List<Spot> getTrees()
+	{
+		return Collections.unmodifiableList(trees);
+	}
+
+	/**
+	 * WHAT: The dead trees near you.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look haunts them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the spots
+	 * THROWS: Nothing.
+	 */
+	List<Spot> getDeadTrees()
+	{
+		return Collections.unmodifiableList(deadTrees);
+	}
+
+	/**
+	 * WHAT: The fires and torches near you.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look lights them.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the spots
+	 * THROWS: Nothing.
+	 */
+	List<Spot> getFires()
+	{
+		return Collections.unmodifiableList(fires);
+	}
+
+	/**
+	 * WHAT: The fountains and waterfalls near you.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look makes them flow.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the spots
+	 * THROWS: Nothing.
+	 */
+	List<Spot> getFountains()
+	{
+		return Collections.unmodifiableList(fountains);
+	}
+
+	/**
+	 * WHAT: The fungus near you.
+	 * FUNCTION: A read-only view of the list.
+	 * WHY: The HD look makes it glow.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the spots
+	 * THROWS: Nothing.
+	 */
+	List<Spot> getFungi()
+	{
+		return Collections.unmodifiableList(fungi);
 	}
 
 	/**
@@ -696,10 +869,11 @@ class Scenery
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
 	 * FUNCTION: Reads the name showing now and asks sourceFor() what it gives off. If it's not NONE, builds a Spot at
 	 * the object's centre, with its top from topOf(). A tree gets its leaf colours, and a dead tree gets DRY_LEAF and
-	 * ASH_LEAF for its leaves.
+	 * ASH_LEAF for its leaves. In the HD look, living pines and palms not named "tree" count too, and every spot
+	 * gets a Detail.
 	 * WHY: One place that turns an object into a spot.
 	 * PRE: Client thread.
-	 * POST: spots may grow; the source and shape caches may fill in.
+	 * POST: spots may grow; the source, shape and measured caches may fill in.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
@@ -715,6 +889,10 @@ class Scenery
 			return;
 		}
 		Source source = sourceFor(name, id, model);
+		if (source == Source.NONE && hdLook && isPineOrPalm(name))
+		{
+			source = pineOf(shapeFor(id, model), topOf(Source.TREE, model));
+		}
 		if (source == Source.NONE)
 		{
 			return;
@@ -732,7 +910,58 @@ class Scenery
 			colourA = DRY_LEAF;
 			colourB = ASH_LEAF;
 		}
-		spots.add(new Spot(source, at.getX(), at.getY(), topOf(source, model), colourA, colourB));
+		double top = topOf(source, model);
+		Detail detail = hdLook ? detailFor(id, source, name, model, top) : null;
+		spots.add(new Spot(source, at.getX(), at.getY(), top, colourA, colourB, detail));
+	}
+
+	/**
+	 * WHAT: The detail of one object, measured once.
+	 * FUNCTION: Returns what's cached for the id while its name and height are still the same; otherwise asks
+	 * Detail.of() and caches it. A model that isn't loaded yet isn't cached, so the next survey tries again.
+	 * WHY: Measuring walks every corner of a model, and a forest is surveyed every tick. Some objects change what
+	 * they show under one id, such as a tree in a farming patch, so the name and height are checked too.
+	 * PRE: Client thread; source and name aren't null; model may be null; top is above 0.
+	 * POST: The measured cache may fill in.
+	 * RETURN: the detail
+	 * THROWS: Nothing.
+	 */
+	Detail detailFor(int id, Source source, String name, Renderable model, double top)
+	{
+		Measured known = measured.get(id);
+		if (known != null && known.name.equals(name) && known.top == top)
+		{
+			return known.detail;
+		}
+		Model mesh = model == null ? null : model.getModel();
+		Detail detail = Detail.of(source, name, mesh, top);
+		if (mesh != null)
+		{
+			measured.put(id, new Measured(name, top, detail));
+		}
+		return detail;
+	}
+
+	/**
+	 * WHAT: Whether a name is a pine or palm that doesn't call itself a tree.
+	 * FUNCTION: "Pine", or anything ending in "palm" that isn't in a pot, with none of SKIP_WORDS.
+	 * WHY: Whole groves are named just "Pine" or "Palm", and the original look never saw them.
+	 * PRE: name isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: true when it is
+	 * THROWS: Nothing.
+	 */
+	static boolean isPineOrPalm(String name)
+	{
+		String lower = name.toLowerCase(Locale.ROOT).trim();
+		for (String skip : SKIP_WORDS)
+		{
+			if (lower.contains(skip))
+			{
+				return false;
+			}
+		}
+		return lower.equals(PINE_NAME) || lower.endsWith(PALM_NAME) && !lower.contains(POTTED_WORD);
 	}
 
 	/**
@@ -761,7 +990,7 @@ class Scenery
 	}
 
 	/**
-	 * WHAT: What a "Pine tree" gives off.
+	 * WHAT: What a "Pine tree", "Pine" or "Palm" gives off.
 	 * FUNCTION: A TREE when its model has needles and stands at least STANDING_PINE tall, otherwise NONE.
 	 * WHY: Around the Chasm of Fire bare trunks and broken stumps are named "Pine tree" too, and leaves fell from
 	 * them. They're burnt wood in a living forest, not haunted trees, so they give off nothing, not even wisps.
@@ -869,6 +1098,38 @@ class Scenery
 	}
 
 	/**
+	 * WHAT: Whether a model has snow on it.
+	 * FUNCTION: Counts its untextured faces that are grey and at least SNOW_LIGHTNESS light, and asks for SNOW_SHARE
+	 * of all its faces. It needs the unlit colours, as shapeOf() explains; without them it says no.
+	 * WHY: The HD look drops snowy needles from snowy pines, and the game gives those the same names.
+	 * PRE: None; mesh may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true when there's snow
+	 * THROWS: Nothing.
+	 */
+	static boolean snowOn(Model mesh)
+	{
+		short[] unlit = mesh == null ? null : mesh.getUnlitFaceColors();
+		if (unlit == null)
+		{
+			return false;
+		}
+		short[] textures = mesh.getFaceTextures();
+		int count = Math.min(mesh.getFaceCount(), unlit.length);
+		int snowy = 0;
+		for (int face = 0; face < count; face++)
+		{
+			boolean textured = textures != null && face < textures.length && textures[face] != NO_TEXTURE;
+			int saturation = (unlit[face] >> SATURATION_SHIFT) & SATURATION_MASK;
+			if (!textured && saturation < LEAF_SATURATION && (unlit[face] & LIGHTNESS_MASK) >= SNOW_LIGHTNESS)
+			{
+				snowy++;
+			}
+		}
+		return snowy > 0 && snowy >= count * SNOW_SHARE;
+	}
+
+	/**
 	 * WHAT: The name of an object, following a changing object to what it shows right now.
 	 * FUNCTION: Reads the object's definition; if it has impostors (it changes with quest or farming progress),
 	 * reads the one showing now.
@@ -895,10 +1156,12 @@ class Scenery
 
 	/**
 	 * WHAT: How tall an object is.
-	 * FUNCTION: Uses the height the object reports when it's above 0. Animated objects, such as many torches,
-	 * can report no height, so it then measures the shape the object would draw through meshHeight(). If that
-	 * gives nothing either, it uses the source's default. The result is clamped to MIN_TOP..MAX_TOP.
-	 * WHY: Leaves should fall from the canopy and smoke rise from the flame, whatever size the object is.
+	 * FUNCTION: Uses the height the object reports. Animated objects, such as many torches, can report no height, and
+	 * an object the game hasn't measured yet reports UNMEASURED_HEIGHT; for those it measures the shape the object
+	 * would draw through meshHeight(). If that gives nothing either, it uses the source's default. The result is
+	 * clamped to MIN_TOP..MAX_TOP.
+	 * WHY: Leaves should fall from the canopy and smoke rise from the flame, whatever size the object is. Believing
+	 * UNMEASURED_HEIGHT made broken and fallen pines look tall enough to be standing, so leaves fell from bare trees.
 	 * PRE: Client thread when model isn't null; model may be null.
 	 * POST: Nothing changes.
 	 * RETURN: the top, in local units
@@ -910,7 +1173,7 @@ class Scenery
 		if (model != null)
 		{
 			height = model.getModelHeight();
-			if (height <= 0)
+			if (height <= 0 || height == UNMEASURED_HEIGHT)
 			{
 				height = meshHeight(model.getModel());
 			}

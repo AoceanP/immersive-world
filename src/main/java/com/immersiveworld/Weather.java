@@ -308,6 +308,63 @@ class Weather
 	static final int NO_PLACE = -1;
 
 	/**
+	 * WHAT: Where the weather sends its drops when the HD look is on.
+	 * FUNCTION: Says how many more fit and which way the wind blows, and takes each drop and drip.
+	 * WHY: The HD look has its own rain and its own wind.
+	 * PRE: None.
+	 * POST: Not applicable.
+	 * RETURN: Not applicable.
+	 * THROWS: Nothing.
+	 */
+	interface Shower
+	{
+		/**
+		 * WHAT: How many more drops fit.
+		 * FUNCTION: The limit, less what's already alive.
+		 * WHY: Rain must never crowd everything else out.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: how many, 0 or less when it's full
+		 * THROWS: Nothing.
+		 */
+		long room();
+
+		/**
+		 * WHAT: The way the wind blows.
+		 * FUNCTION: The heading of the HD look's own wind.
+		 * WHY: The rain should slant the same way the leaves fly.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: the heading in radians
+		 * THROWS: Nothing.
+		 */
+		double angle();
+
+		/**
+		 * WHAT: Takes a drip off a roof or a tree.
+		 * FUNCTION: Drops it from z above (x, y).
+		 * WHY: The HD look has drips of its own that splash.
+		 * PRE: Local units; z is above 0.
+		 * POST: The drip is falling, if there's room.
+		 * RETURN: Nothing.
+		 * THROWS: Nothing.
+		 */
+		void drip(double x, double y, double z);
+
+		/**
+		 * WHAT: Takes a raindrop.
+		 * FUNCTION: Starts it z above the ground and upwind, so it lands at (landX, landY). Push is how windy it is, 1
+		 * being full rain; pool is whether it lands in water; edge is how far from you the rain reaches.
+		 * WHY: The HD look draws its own drops and splashes.
+		 * PRE: Local units; z, fall (units a second) and edge are above 0.
+		 * POST: The drop is falling, if there's room.
+		 * RETURN: Nothing.
+		 * THROWS: Nothing.
+		 */
+		void rain(double landX, double landY, double z, double fall, double push, boolean pool, double edge);
+	}
+
+	/**
 	 * WHAT: Says whether rain landing at a ground spot can be seen on screen.
 	 * FUNCTION: The overlay projects the spot and the spot RAIN_HIGH above it; tests can say yes or no to everything.
 	 * WHY: Rain that can't be seen is never made, so the particle limit goes where you can see.
@@ -853,12 +910,28 @@ class Weather
 	 */
 	void frame(Particles particles, Ambience ambience, Sight sight, double x, double y, double dt, double amount)
 	{
+		frame(particles, null, ambience, sight, x, y, dt, amount);
+	}
+
+	/**
+	 * WHAT: One frame of weather in either look.
+	 * FUNCTION: The steps described above. With a shower, its wind is used, its room counts, and every drop and drip
+	 * goes to it instead of to particles.
+	 * WHY: Where and when it rains is the same in both looks; only how a drop looks and leans differs.
+	 * PRE: As above; shower is null in the original look.
+	 * POST: As above; with a shower, particles gets nothing.
+	 * RETURN: Nothing.
+	 * THROWS: NullPointerException if particles, ambience or sight is null.
+	 */
+	void frame(Particles particles, Shower shower, Ambience ambience, Sight sight, double x, double y, double dt,
+		double amount)
+	{
 		Checks.notNull(particles, "particles");
 		Checks.notNull(ambience, "ambience");
 		Checks.notNull(sight, "sight");
 		double step = dt > 0 ? Math.min(dt, Particles.MAX_STEP) : 0;
 		clock += step;
-		wind += WIND_TURN * step;
+		wind = shower == null ? wind + WIND_TURN * step : shower.angle();
 		if (current != target)
 		{
 			strength -= step / FADE_SECONDS;
@@ -874,8 +947,9 @@ class Weather
 		}
 		double soak = ambience.isSnowy() ? 0 : soakOf(current) * strength;
 		wet = wet < soak ? Math.min(soak, wet + step / SOAK_SECONDS) : Math.max(soak, wet - step / DRY_SECONDS);
-		long room = Math.round(particles.getLimit() * WEATHER_SHARE) - particles.getLive().size();
-		room -= drip(particles, sight, x, y, ambience.spawnArea(), step * amount, room);
+		long room = shower == null ? Math.round(particles.getLimit() * WEATHER_SHARE) - particles.getLive().size()
+			: shower.room();
+		room -= drip(particles, shower, sight, x, y, ambience.spawnArea(), step * amount, room);
 		if (strength <= 0 || current.rain <= 0 || ambience.isSnowy() || room <= 0)
 		{
 			rainDue = 0;
@@ -906,6 +980,11 @@ class Weather
 				double fall = particles.between(current.fallSlow, current.fallFast);
 				double time = z / fall;
 				boolean pool = inPool(landX, landY);
+				if (shower != null)
+				{
+					shower.rain(landX, landY, z, fall, current.wind * strength / Sky.RAIN.wind, pool, far);
+					continue;
+				}
 				particles.drift(pool ? Particles.Kind.POOL_RAIN : Particles.Kind.RAIN, landX - windX * time,
 					landY - windY * time, z, windX, windY, -fall, time + (pool ? POOL_SECONDS : SPLASH_SECONDS),
 					(float) particles.between(DROP_SMALL, DROP_BIG), RAIN_COLOUR);
@@ -933,8 +1012,8 @@ class Weather
 	 * WHAT: Drips from the roof edges near you.
 	 * FUNCTION: Adds EAVE_DRIPS_PER_EDGE a second for each roof edge, at most EAVE_DRIP_MAX_RATE, times the wetness
 	 * and scale; each whole drip picks an edge within near of (x, y), where drips still show, that sight sees, and
-	 * falls as a DRIP from
-	 * EAVE_LOW to EAVE_HIGH up, spread EAVE_SPREAD along the edge, at the cave drips' speed.
+	 * falls as a DRIP from EAVE_LOW to EAVE_HIGH up, spread EAVE_SPREAD along the edge, at the cave drips' speed. With
+	 * a shower, the drip goes to it.
 	 * WHY: Roofs shed the rain in drips along their edges, and go on dripping while they dry.
 	 * PRE: Client thread. (x, y) is you and near is Ambience.spawnArea(), in local units; scale is the step times the
 	 * Particle density; room is how many may be added.
@@ -942,7 +1021,8 @@ class Weather
 	 * RETURN: how many were added
 	 * THROWS: Nothing.
 	 */
-	private int drip(Particles particles, Sight sight, double x, double y, double near, double scale, long room)
+	private int drip(Particles particles, Shower shower, Sight sight, double x, double y, double near, double scale,
+		long room)
 	{
 		if (eaves.isEmpty() || wet <= 0)
 		{
@@ -960,8 +1040,15 @@ class Weather
 			if (Math.hypot(dripX - x, dripY - y) <= near && sight.sees(dripX, dripY))
 			{
 				double z = particles.between(EAVE_LOW, EAVE_HIGH);
-				particles.drift(Particles.Kind.DRIP, dripX, dripY, z, 0, 0, -Caves.DRIP_FALL_SPEED,
-					z / Caves.DRIP_FALL_SPEED + Caves.DRIP_RING_SECONDS, Caves.DRIP_SIZE, RAIN_COLOUR);
+				if (shower != null)
+				{
+					shower.drip(dripX, dripY, z);
+				}
+				else
+				{
+					particles.drift(Particles.Kind.DRIP, dripX, dripY, z, 0, 0, -Caves.DRIP_FALL_SPEED,
+						z / Caves.DRIP_FALL_SPEED + Caves.DRIP_RING_SECONDS, Caves.DRIP_SIZE, RAIN_COLOUR);
+				}
 				made++;
 			}
 		}

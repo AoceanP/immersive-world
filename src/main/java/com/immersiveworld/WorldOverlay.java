@@ -568,6 +568,10 @@ class WorldOverlay extends Overlay
 	private int plane;
 	/** Hides effects behind walls and objects. */
 	private final Occlusion occlusion;
+	/** Everything the HD look shows; empty while it's off. */
+	private final HdWorld hdWorld;
+	/** Which look the last frame drew. */
+	private boolean hdShown = true;
 	/** Paints soft puffs and lights from baked pictures. */
 	private final Glow glow = new Glow();
 	/** This frame's Particle quality. */
@@ -607,13 +611,14 @@ class WorldOverlay extends Overlay
 		this.weather = weather;
 		this.pvpGuard = pvpGuard;
 		this.occlusion = new Occlusion(client);
+		this.hdWorld = new HdWorld(new GameEye(client, occlusion), this::paintFish);
 		setPosition(OverlayPosition.DYNAMIC);
 		setLayer(OverlayLayer.ABOVE_SCENE);
 	}
 
 	/**
-	 * WHAT: Removes every particle and mark.
-	 * FUNCTION: Clears both lists, the frame clock and the rain's reach.
+	 * WHAT: Removes every particle and mark, in both looks.
+	 * FUNCTION: Clears the lists, the HD world, the frame clock and the rain's reach.
 	 * WHY: For logging out, hopping or a new area, where old positions mean nothing.
 	 * PRE: Client thread.
 	 * POST: Nothing is drawn until new effects start.
@@ -624,6 +629,7 @@ class WorldOverlay extends Overlay
 	{
 		particles.clear();
 		marks.clear();
+		hdWorld.clear();
 		lastNanos = 0;
 		rainReach = 0;
 	}
@@ -631,14 +637,15 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: Draws one frame.
 	 * FUNCTION:
-	 * 1. Works out dt from the last frame.
+	 * 1. Works out dt from the last frame. When the HD look was just switched, everything is cleared first.
 	 * 2. Plays footsteps, then spawns ambience, breath, caves, weather and scenery around you (around your boat when
-	 *    sailing).
-	 * 3. Moves particles and ages marks.
+	 *    sailing). In the HD look HdWorld does the spawning, from the same surveys and switches.
+	 * 3. Moves particles and the HD world, and ages marks.
 	 * 4. Gathers the walls, objects, roofs, raised ground and boats nearby (Occlusion), out to the scenery's reach
 	 *    (or the rain's while it rains, at most Occlusion.MAX_OCCLUDER_RADIUS),
 	 *    then draws the sky tint and puddles (drawVeil(), drawPuddles()), marks, then particles, each through
-	 *    guardedDraw(); anything behind them is skipped. With Show occluders on, outlines what was gathered on top.
+	 *    guardedDraw(), and last the HD world; anything behind them is skipped. With Show occluders on, outlines what
+	 *    was gathered on top.
 	 * The Particle quality sets the particle limit and how much is drawn.
 	 * WHY: RuneLite calls this every frame. Moving things by real time keeps motion smooth at any frame rate.
 	 * PRE: Client thread. g is the game's graphics.
@@ -662,7 +669,20 @@ class WorldOverlay extends Overlay
 		quality = config.particleQuality();
 		particles.setLimit(quality.limit);
 		double amount = config.effectSize() / FULL_PERCENT;
-		guardedDraw(g, () -> footsteps.frame(particles, marks, dt, amount));
+		boolean hd = config.hdLook();
+		if (hd != hdShown)
+		{
+			// The two looks never mix, and the other look's survey may lack what this one needs.
+			hdShown = hd;
+			clear();
+			scenery.clear();
+		}
+		HdWorld fancy = hd ? hdWorld : null;
+		guardedDraw(g, () ->
+		{
+			hdWorld.begin(quality, ambience);
+			footsteps.frame(particles, marks, fancy, dt, amount);
+		});
 		// spotOnTop() catches its own errors, so this can't escape render().
 		LocalPoint here = ImmersiveWorldPlugin.spotOnTop(player, view);
 		if (here == null)
@@ -682,6 +702,15 @@ class WorldOverlay extends Overlay
 			ambienceSwitches.swampLife = config.swampLife();
 			ambienceSwitches.dust = config.indoorDust();
 			ambienceSwitches.breath = config.coldBreath();
+			if (hd)
+			{
+				hdWorld.air(ambience, ambienceSwitches, here.getX(), here.getY(), dt, amount);
+				hdWorld.breath(ambience, ambienceSwitches, here.getX(), here.getY(), heightOf(player),
+					facingOf(player), dt, amount);
+				hdWorld.caves(caves, config.caveLife(), ambience, here.getX(), here.getY(), dt, amount);
+				caves.swimmers(particles, config.caveLife(), ambience, here.getX(), here.getY(), dt, amount);
+				return;
+			}
 			ambience.spawn(particles, ambienceSwitches, here.getX(), here.getY(), dt, amount);
 			ambience.breath(particles, ambienceSwitches, here.getX(), here.getY(), heightOf(player), facingOf(player),
 				dt, amount);
@@ -697,7 +726,11 @@ class WorldOverlay extends Overlay
 				rainReach = edge >= rainReach ? edge : rainReach + (edge - rainReach) * Math.min(1, dt * REACH_EASE);
 				weather.setReach(rainReach);
 			}
-			weather.frame(particles, ambience, this::rainShows, here.getX(), here.getY(), dt, amount);
+			weather.frame(particles, fancy, ambience, this::rainShows, here.getX(), here.getY(), dt, amount);
+			if (hd)
+			{
+				hdWorld.rainMist(weather, ambience, here.getX(), here.getY(), dt, amount);
+			}
 		});
 		guardedDraw(g, () ->
 		{
@@ -708,12 +741,19 @@ class WorldOverlay extends Overlay
 			scenerySwitches.spores = config.caveLife() && caves.isUnderground();
 			scenerySwitches.torchDust = scenerySwitches.spores;
 			scenerySwitches.wet = weather.wetness();
+			if (hd)
+			{
+				hdWorld.scenery(scenery, scenerySwitches, dt, amount);
+				return;
+			}
 			scenery.spawn(particles, scenerySwitches, dt, amount);
 		});
 		guardedDraw(g, () -> particles.update(dt));
 		guardedDraw(g, () -> marks.update(dt));
+		guardedDraw(g, () -> hdWorld.update(dt));
 		boolean outlines = config.showOccluders();
-		if (!outlines && particles.getLive().isEmpty() && marks.getLive().isEmpty() && !weather.showing())
+		boolean empty = particles.getLive().isEmpty() && marks.getLive().isEmpty() && hdWorld.isEmpty();
+		if (!outlines && empty && !weather.showing())
 		{
 			return null;
 		}
@@ -736,6 +776,10 @@ class WorldOverlay extends Overlay
 		for (Particles.Particle p : particles.getLive())
 		{
 			guardedDraw(g, () -> drawParticle(g, p));
+		}
+		if (hd)
+		{
+			guardedDraw(g, () -> hdWorld.draw(g, quality, view, plane, hereX, hereY, work -> guardedDraw(g, work)));
 		}
 		if (outlines)
 		{
@@ -1828,17 +1872,12 @@ class WorldOverlay extends Overlay
 	 * WHAT: Draws a fish mid-leap in its species' colours, nose up as it leaves the water and down as it dives.
 	 * FUNCTION: Projects a point ahead along its heading to find which way it faces on screen, turns g that way
 	 * (mirrored when it faces left, so it's never upside down) and tilts it by FISH_TILT from nose up to nose down
-	 * over the leap. Then, in its own space: droplets trailing behind (fading over the leap); the tail (swinging by
-	 * TAIL_WAG) and fins in its fin colour with darker rays; the body shaded from its back colour to its belly;
-	 * inside the body its sheen band, scales, markings, lateral line and a shine on its head; an outline; then its
-	 * gill, mouth, back shine, a catfish's whiskers and the eye (milky for a blind fish). Nothing is drawn once it's
-	 * back in the water.
-	 * WHY: Shading, scales and markings make each species read as a real fish; the tilt and droplets make the arc
-	 * read as a leap.
+	 * over the leap. Then, in its own space, draws droplets trailing behind, fading over the leap, and the fish with
+	 * paintFish(). Nothing is drawn once it's back in the water.
+	 * WHY: The tilt and droplets make the arc read as a leap.
 	 * PRE: Client thread, while rendering; (x, y) is its spot in g's current space; alpha is 0 to 1; p.variant is
 	 * its species (Caves.FishSpecies.of()).
-	 * POST: The fish is drawn; g's transform and clip are as they were (the skin is drawn on a copy of g); its
-	 * stroke, paint and colour are changed.
+	 * POST: The fish is drawn; g's transform and clip are as they were; its stroke, paint and colour are changed.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
@@ -1856,11 +1895,30 @@ class WorldOverlay extends Overlay
 			return;
 		}
 		Caves.FishSpecies species = Caves.FishSpecies.of(p.variant);
-		double along = p.size;
-		double across = p.size * species.tall;
-		droplets(g, along, across, alpha * (1 - done));
+		droplets(g, p.size, p.size * species.tall, alpha * (1 - done));
+		paintFish(g, species, p.size, p.age, p.phase, alpha);
+		g.setTransform(before);
+	}
+
+	/**
+	 * WHAT: Paints a fish in its species' colours, at g's origin, facing right.
+	 * FUNCTION: The tail (swinging by TAIL_WAG) and fins in its fin colour with darker rays; the body shaded from its
+	 * back colour to its belly; inside the body its sheen band, scales, markings, lateral line and a shine on its
+	 * head; an outline; then its gill, mouth, back shine, a catfish's whiskers and the eye (milky for a blind fish).
+	 * WHY: Shading, scales and markings make each species read as a real fish. Both looks paint the same one.
+	 * PRE: Client thread, while rendering; size is half its length; age is seconds; alpha is 0 to 1.
+	 * POST: The fish is drawn; g's transform and clip are as they were (the skin is drawn on a copy of g); its
+	 * stroke, paint and colour are changed.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void paintFish(Graphics2D g, Caves.FishSpecies species, double size, double age, double phase,
+		double alpha)
+	{
+		double along = size;
+		double across = size * species.tall;
 		g.setColor(colour(species.fin, alpha * FISH_FIN_ALPHA));
-		double wag = TAIL_WAG * Math.sin(p.age * LEAP_TAIL_SPEED + p.phase);
+		double wag = TAIL_WAG * Math.sin(age * LEAP_TAIL_SPEED + phase);
 		g.fill(tail(along, across, wag));
 		g.fill(shape(FISH_BACK_FIN, along, across));
 		g.fill(shape(FISH_BELLY_FIN, along, across));
@@ -1879,8 +1937,7 @@ class WorldOverlay extends Overlay
 		{
 			skin.dispose();
 		}
-		g.setStroke(new BasicStroke((float) (p.size * FISH_LINE_WIDTH), BasicStroke.CAP_ROUND,
-			BasicStroke.JOIN_ROUND));
+		g.setStroke(new BasicStroke((float) (size * FISH_LINE_WIDTH), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 		g.setColor(colour(Glow.blend(species.back, 0, FISH_OUTLINE_DARK), alpha * FISH_OUTLINE_ALPHA));
 		g.draw(body);
 		Path2D.Double gill = new Path2D.Double();
@@ -1896,7 +1953,6 @@ class WorldOverlay extends Overlay
 			whiskers(g, species, along, across, alpha);
 		}
 		fishEye(g, species, along, across, alpha);
-		g.setTransform(before);
 	}
 
 	/**

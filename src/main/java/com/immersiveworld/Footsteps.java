@@ -172,12 +172,12 @@ class Footsteps
 	 *    OTHERS_SIZE, without arrivals or shore ripples. Walkers for anyone no longer near are dropped.
 	 * 3. In a PvP area (PvpGuard), other players are left out, so their walkers drop; NPCs still count.
 	 * WHY: Called by the overlay every frame.
-	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal).
-	 * POST: Particles and marks may be added.
+	 * PRE: Client thread. dt is seconds; amount is the Particle density (1 is normal); hd is null in the original look.
+	 * POST: Particles and marks may be added, or in the HD look, things in hd.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	void frame(Particles particles, Marks marks, double dt, double amount)
+	void frame(Particles particles, Marks marks, HdWorld hd, double dt, double amount)
 	{
 		Player player = client.getLocalPlayer();
 		WorldView view = client.getTopLevelWorldView();
@@ -188,7 +188,7 @@ class Footsteps
 			return;
 		}
 		LocalPoint here = player.getLocalLocation();
-		play(particles, marks, view, unlessClimbing(me.update(here.getX(), here.getY(), dt), player), amount, true);
+		play(particles, marks, hd, view, unlessClimbing(me.update(here.getX(), here.getY(), dt), player), amount, true);
 
 		ImmersiveWorldConfig.Others whose = config.others();
 		if (whose == ImmersiveWorldConfig.Others.OFF)
@@ -225,7 +225,7 @@ class Footsteps
 		{
 			LocalPoint at = near.get(i).getLocalLocation();
 			Walker walker = others.computeIfAbsent(keys.get(i), key -> new Walker());
-			play(particles, marks, view, walker.update(at.getX(), at.getY(), dt), amount * OTHERS_SIZE, false);
+			play(particles, marks, hd, view, walker.update(at.getX(), at.getY(), dt), amount * OTHERS_SIZE, false);
 		}
 	}
 
@@ -274,13 +274,15 @@ class Footsteps
 	 * 1. an ARRIVAL (yours only) plays Effects.arrival() when Arrival dust is on;
 	 * 2. a STEP plays Effects.step() with puffs and footprints as set, and, for you, a shore ripple when water
 	 *    is beside you.
+	 * In the HD look, HdWorld plays them instead, following the same settings.
 	 * WHY: Shared by you and others.
-	 * PRE: Client thread. step may be null (nothing to do).
-	 * POST: Particles and marks may be added.
+	 * PRE: Client thread. step may be null (nothing to do); hd is null in the original look.
+	 * POST: Particles and marks may be added, or things in hd.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void play(Particles particles, Marks marks, WorldView view, Walker.Step step, double amount, boolean mine)
+	private void play(Particles particles, Marks marks, HdWorld hd, WorldView view, Walker.Step step, double amount,
+		boolean mine)
 	{
 		if (step == null)
 		{
@@ -291,7 +293,14 @@ class Footsteps
 		{
 			if (mine && config.arrivalDust())
 			{
-				Effects.arrival(particles, marks, kind, step.x, step.y, amount);
+				if (hd != null)
+				{
+					hd.arrive(kind, step.x, step.y, amount);
+				}
+				else
+				{
+					Effects.arrival(particles, marks, kind, step.x, step.y, amount);
+				}
 			}
 			return;
 		}
@@ -299,11 +308,18 @@ class Footsteps
 		double printSeconds = config.footprints() ? config.footprintSeconds() : 0;
 		if (puffs || printSeconds > 0)
 		{
-			Effects.step(particles, marks, kind, step, amount, printSeconds, puffs);
+			if (hd != null)
+			{
+				hd.foot(kind, step, amount, printSeconds, puffs);
+			}
+			else
+			{
+				Effects.step(particles, marks, kind, step, amount, printSeconds, puffs);
+			}
 		}
 		if (mine && config.shoreRipples() && kind != Surface.Kind.WATER)
 		{
-			shore(particles, marks, view, step);
+			shore(particles, marks, hd, view, step);
 		}
 	}
 
@@ -312,12 +328,12 @@ class Footsteps
 	 * FUNCTION: Looks at the eight tiles around yours; if any are water, with SHORE_CHANCE it picks one and starts a
 	 * ripple just inside its edge nearest you.
 	 * WHY: Walking along a shore, the water stirs as you pass.
-	 * PRE: Client thread.
+	 * PRE: Client thread; hd is null in the original look.
 	 * POST: Maybe one ripple is added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void shore(Particles particles, Marks marks, WorldView view, Walker.Step step)
+	private void shore(Particles particles, Marks marks, HdWorld hd, WorldView view, Walker.Step step)
 	{
 		int sceneX = (int) step.x / Ground.TILE_SIZE;
 		int sceneY = (int) step.y / Ground.TILE_SIZE;
@@ -345,6 +361,15 @@ class Footsteps
 		double cy = (sceneY + pick[1]) * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0;
 		double reach = Ground.TILE_SIZE / 2.0 - SHORE_INSET;
 		double length = Math.hypot(pick[0], pick[1]);
-		Effects.shoreRipple(marks, cx - pick[0] / length * reach, cy - pick[1] / length * reach);
+		double edgeX = cx - pick[0] / length * reach;
+		double edgeY = cy - pick[1] / length * reach;
+		if (hd != null)
+		{
+			hd.shore(edgeX, edgeY);
+		}
+		else
+		{
+			Effects.shoreRipple(marks, edgeX, edgeY);
+		}
 	}
 }

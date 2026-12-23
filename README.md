@@ -4,13 +4,24 @@ In the base game the ground never reacts to you. Immersive World changes that. G
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
+## HD look
+
+**HD look** is a smoother, more detailed version of every effect. It's on by default. Turn it off at the top of the settings to bring back the original look. Every other setting works in both.
+
+- **One wind:** slow gusts roll across the land, and everything leans with them: leaves, snow, sand, smoke, seeds, mist and rain.
+- **Trees:** each tree drops its own leaf, swinging down and shuffling over the ground when a gust comes by. Pines drop needles, dusted with snow in the cold, and palms drop whole fronds. Once in a long while a pine cone, an acorn or a coconut falls and bounces.
+- **Your steps:** blades of grass, low rolls of dust, boot prints with a heel, and proper splashes. When you teleport in, dust curls away from you with a ring of mist.
+- **Out in the open:** near and far snowflakes, long threads of sand with a rare small whirl, dandelion seeds, butterflies that glide and land, bubbling lava, light shimmering on water, and breath that drifts away.
+- **Fires and fountains:** smoke curls and leans, sparks trail behind, and firelight flickers on the ground. Water spills down a fountain's tiers.
+- **Swamps, graves and caves:** calm, low mist, fireflies with trails, ghost flames that light the ground, bats with real wings, and drips that splash.
+
 ## What the ground does
 
 | Ground | When you walk | Marks |
 |---|---|---|
 | Grass | Green flecks tumble up | None |
 | Sand | Grains and a soft tan puff | Footprints that fade |
-| Dirt and paths | A brown dust puff and a few grains | None |
+| Dirt and paths | A brown dust puff and a few grains | Faint, short-lived footprints in the HD look |
 | Snow | A cold powder puff | Footprints that fade |
 | Stone and cobbles | A few grey bits of grit | None |
 | Wood (bridges, docks, floors) | Quiet when walking, a faint puff when running | None |
@@ -52,7 +63,7 @@ Weather fades in and out over about forty seconds. After a teleport you arrive i
 
 The plugin also looks at the objects near you every game tick: trees, dead trees, fires, fountains and fungus.
 
-- **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Stumps stay bare.
+- **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Stumps and broken trees stay bare.
 - **Haunted dead trees:** pale will-o'-wisps drift around dead and bare trees, pulsing and bobbing as they go, while a few dry grey leaves fall and cold mist hugs the roots. Bare trees the game simply calls "Tree", like the ones in the Wilderness, are spotted by their shape, so they no longer drop green leaves.
 - **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet.
 - **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
@@ -62,13 +73,15 @@ The plugin also looks at the objects near you every game tick: trees, dead trees
 
 When the screen is already busy, the living world waits, so your own footsteps always have room.
 
-## How it looks
+## The original look
 
-Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies, glints, bats, drips, fish, spores and will-o'-wisps grow as you zoom in and look smaller further away, like the world around them.
+This is how things are drawn with **HD look** off. Dust, smoke and mist are drawn as smooth, soft puffs that blend into each other with no hard edge. Sparks, fireflies, pollen and glints glow with a white-hot heart, and water glints have a soft halo. Embers cool to a deep red as they die, and smoke turns paler as it spreads. Falling leaves are shaped for their tree (pointed leaves, lobed maple leaves, thin willow leaves and yew needles), show their paler underside as they flip, and settle on the ground before fading. Butterflies have fore and hind wings. Snowflakes have soft edges, and smoke curls from side to side as it rises. On High, falling leaves and butterflies cast soft shadows on the ground, fireflies light the ground beneath them, sparks leave short glowing trails, and water glints become eight-point stars. Snowflakes, sparks, leaves, butterflies, glints, bats, drips, fish, spores and will-o'-wisps grow as you zoom in and look smaller further away, like the world around them.
+
+## Range and quality
 
 **Particle range** sets how far from you the weather, wildlife and scenery reach. A wider range adds more particles over the bigger area (up to the Particle quality's limit, so 200% snow is a little thinner on High, 400% about a fifth as thick, and Low thinner still), and the weather fades out softly towards the edge instead of stopping at a hard line.
 
-**Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, firefly glow on the ground, spark trails and star glints, and allows more particles at once.
+**Particle quality** sets how this is drawn. Low keeps the soft puffs but skips the glowing lights and colour changes, and allows fewer particles, for slower computers. Medium adds the glowing lights, glint halos and colour changes. High adds the shadows, firefly glow on the ground, spark trails and star glints, and allows more particles at once. In the HD look, Low also skips the light that fires, lava, fungus and ghost flames throw on the ground, and High adds firefly trails and the finest details, such as the veins of a leaf.
 
 ## How it reads the ground
 
@@ -82,6 +95,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 
 ## Settings
 
+- **HD look** (on), at the top
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
 - **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out), Sky tint (on, needs Weather)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life, Haunted dead trees (all on)

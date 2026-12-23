@@ -265,6 +265,7 @@ public class ImmersiveWorldPlugin extends Plugin
 			double range = percent / WorldOverlay.FULL_PERCENT;
 			ambience.setRange(range);
 			scenery.setRange(range);
+			scenery.setHdLook(config.hdLook());
 			WorldPoint world = WorldPoint.fromLocalInstance(client, here);
 			caves.setUnderground(world != null && Caves.isUnderground(world.getY()));
 			ambience.refresh(ground, view, here.getSceneX(), here.getSceneY());
