@@ -90,7 +90,7 @@ public class HdLookTest
 			}
 		};
 		return new WorldOverlay(client, config, new Footsteps(client, ground, config, guard), ambience,
-			new Scenery(client), new Caves(), new Weather(), guard);
+			new Scenery(client), new Caves(), new Weather(), new SnowPiles(client), guard);
 	}
 
 	/** The plugin's settings: each answers from the map, or with its own default. */

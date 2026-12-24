@@ -74,6 +74,10 @@ abstract class Bit
 	boolean resting;
 	/** Whether it's finished and can be dropped. */
 	boolean dead;
+	/** How long to trust whether it was hidden, in seconds (0 checks every frame), when that was, and the answer. */
+	double checkEvery;
+	double checkedAt = -1;
+	boolean covered;
 	/** Where it was last seen on screen. */
 	final Seen seen = new Seen();
 

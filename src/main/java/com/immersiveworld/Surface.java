@@ -27,6 +27,7 @@ package com.immersiveworld;
 import java.awt.Color;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * WHAT: The kinds of ground you can walk on, and the rule that decides which one a tile is.
@@ -184,6 +185,13 @@ final class Surface
 	private static final Map<Integer, Kind> TEXTURE_KINDS = new HashMap<>();
 	/** Overlay id to kind. */
 	private static final Map<Integer, Kind> OVERLAY_KINDS = new HashMap<>();
+	/**
+	 * The three underlays the game uses for snow and ice. Their colour blends into the ground beside them, which made
+	 * the edges of a snowfield read as dirt.
+	 */
+	private static final Set<Integer> SNOW_UNDERLAYS = Set.of(58, 59, 151);
+	/** Pale paving that's under snow wherever it's laid on one of SNOW_UNDERLAYS. */
+	private static final Set<Integer> SNOWY_PAVING = Set.of(1, 247);
 	/** Underlay id to kind, for underlays that are always the same ground. */
 	private static final Map<Integer, Kind> UNDERLAY_KINDS = new HashMap<>();
 
@@ -310,13 +318,28 @@ final class Surface
 	}
 
 	/**
+	 * WHAT: Whether a texture is water.
+	 * FUNCTION: Looks it up in the texture table.
+	 * WHY: Ground checks each part of a tile with a bank across it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when it is
+	 * THROWS: Nothing.
+	 */
+	static boolean isWaterTexture(int texture)
+	{
+		return TEXTURE_KINDS.get(texture) == Kind.WATER;
+	}
+
+	/**
 	 * WHAT: Decides what kind of ground a tile is.
 	 * FUNCTION: The first thing that's known wins:
 	 * 1. a known texture (water, ice, lava, wood, stone and so on);
 	 * 2. a known overlay id (paths, floors, water, snow);
 	 * 3. a known underlay id (ground that's always the same);
-	 * 4. the colour rule for blended ground, in byColour();
-	 * 5. NONE when there's nothing drawn to read.
+	 * 4. NONE when there's nothing drawn to read;
+	 * 5. one of SNOW_UNDERLAYS, bare or under SNOWY_PAVING, is snow;
+	 * 6. the colour rule for blended ground, in byColour().
 	 * WHY: Ids and textures are exact; colour is the fallback.
 	 * PRE: Ids are the scene's raw floor ids (NO_FLOOR for none); hsl is a game colour or HIDDEN_COLOUR; texture is an
 	 * id or NO_TEXTURE.
@@ -342,6 +365,10 @@ final class Surface
 		if (hsl == HIDDEN_COLOUR || (underlay == NO_FLOOR && overlay == NO_FLOOR))
 		{
 			return Kind.NONE;
+		}
+		if (SNOW_UNDERLAYS.contains(underlay) && (overlay == NO_FLOOR || SNOWY_PAVING.contains(overlay)))
+		{
+			return Kind.SNOW;
 		}
 		return byColour(hsl);
 	}

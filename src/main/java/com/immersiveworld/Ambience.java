@@ -63,6 +63,14 @@ class Ambience
 	// Snowfall.
 	/** The share of snow nearby from which it snows. */
 	static final double SNOW_SHARE = 0.35;
+	/** The share of snow from which it snows instead of raining, and the lower one it goes on until. */
+	static final double COLD_SHARE = 0.12;
+	static final double THAW_SHARE = 0.06;
+	/** How far from a water tile's middle effects may land: all of it in open water, and less beside a bank. */
+	static final double OPEN_ROOM = Ground.TILE_SIZE / 2.0;
+	static final double SHORE_ROOM = 20;
+	/** Where in a water tile's numbers its room is. */
+	private static final int ROOM_INDEX = 2;
 	/** Flakes per second when everything nearby is snow. */
 	static final double SNOW_RATE = 24;
 	/** Flake start height range, in local units. */
@@ -272,6 +280,8 @@ class Ambience
 
 	// The last survey.
 	private double snowShare;
+	/** Whether it's cold enough for snow instead of rain. */
+	private boolean cold;
 	private double sandShare;
 	private double grassShare;
 	private double indoorShare;
@@ -366,7 +376,7 @@ class Ambience
 	 * WHAT: Sets the survey directly.
 	 * FUNCTION: Stores the shares and copies the tile centres.
 	 * WHY: refresh() uses it, and tests can give a survey without a client.
-	 * PRE: Shares are 0 to 1; each tile is {x, y} in local units.
+	 * PRE: Shares are 0 to 1; each tile is {x, y} in local units, and water may add its room (see roomIn()).
 	 * POST: The survey is replaced.
 	 * RETURN: Nothing.
 	 * THROWS: NullPointerException if a list is null.
@@ -376,6 +386,7 @@ class Ambience
 		snowShare = Motion.clamp(snow);
 		sandShare = Motion.clamp(sand);
 		grassShare = Motion.clamp(grass);
+		cold = snowShare >= (cold ? THAW_SHARE : COLD_SHARE);
 		water.clear();
 		water.addAll(Checks.notNull(waterTiles, "waterTiles"));
 		lava.clear();
@@ -431,7 +442,7 @@ class Ambience
 	/**
 	 * WHAT: Whether the ground here is snowy enough to snow on.
 	 * FUNCTION: The snow share against SNOW_SHARE.
-	 * WHY: Weather adds no rain over snowy ground, where the snowfall already falls.
+	 * WHY: The everyday snowfall and your breath need plenty of snow about. Weather goes by isCold() instead.
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: true when snowy
@@ -440,6 +451,36 @@ class Ambience
 	boolean isSnowy()
 	{
 		return snowShare >= SNOW_SHARE;
+	}
+
+	/**
+	 * WHAT: Whether it's cold enough here for snow instead of rain.
+	 * FUNCTION: True once COLD_SHARE of the ground is snow, until less than THAW_SHARE is.
+	 * WHY: Snowy places have paths, rocks and buildings too, so it rained on their snow (World #8). Two limits stop it
+	 * switching back and forth as you walk along the edge of a snowfield.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true when cold
+	 * THROWS: Nothing.
+	 */
+	boolean isCold()
+	{
+		return cold;
+	}
+
+	/**
+	 * WHAT: How far from a water tile's middle there's water for sure.
+	 * FUNCTION: The tile's third number: half a tile when it's open water all round, SHORE_ROOM beside a bank, and 0
+	 * for a tile with a bank across it. A tile without one counts as open water.
+	 * WHY: Light and rings stay this close to the middle, so they never land on the grass beside the water.
+	 * PRE: tile is from getWater() or getSwamp().
+	 * POST: Nothing changes.
+	 * RETURN: the room, in local units
+	 * THROWS: Nothing.
+	 */
+	static double roomIn(double[] tile)
+	{
+		return tile.length > ROOM_INDEX ? tile[ROOM_INDEX] : OPEN_ROOM;
 	}
 
 	/**
@@ -651,7 +692,8 @@ class Ambience
 				}
 				double[] centre =
 				{
-					x * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0, y * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0
+					x * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0, y * Ground.TILE_SIZE + Ground.TILE_SIZE / 2.0,
+					kind == Surface.Kind.WATER ? roomAt(ground, view, x, y) : 0
 				};
 				if (Math.abs(dx) <= dustRadius && Math.abs(dy) <= dustRadius && underRoof(view, x, y))
 				{
@@ -694,6 +736,35 @@ class Ambience
 		double total = Math.max(1, counted);
 		set(snow / total, sand / total, grass / total, waterTiles, lavaTiles);
 		setIndoorsAndSwamp(indoor / (double) Math.max(1, looked), roofedTiles, swampTiles);
+	}
+
+	/**
+	 * WHAT: How far from a water tile's middle there's water for sure.
+	 * FUNCTION: 0 when the tile has a bank across it, OPEN_ROOM when it and its eight neighbours are water from edge
+	 * to edge, otherwise SHORE_ROOM.
+	 * WHY: See roomIn().
+	 * PRE: Client thread; the tile is water.
+	 * POST: The ground cache may fill in.
+	 * RETURN: the room, in local units
+	 * THROWS: Nothing.
+	 */
+	private static double roomAt(Ground ground, WorldView view, int x, int y)
+	{
+		if (!ground.fullWaterAt(view, x, y))
+		{
+			return 0;
+		}
+		for (int dx = -1; dx <= 1; dx++)
+		{
+			for (int dy = -1; dy <= 1; dy++)
+			{
+				if (!ground.fullWaterAt(view, x + dx, y + dy))
+				{
+					return SHORE_ROOM;
+				}
+			}
+		}
+		return OPEN_ROOM;
 	}
 
 	/**
@@ -782,8 +853,13 @@ class Ambience
 		for (int i = 0; glintDue >= 1 && i < most; i++, glintDue--)
 		{
 			double[] tile = pick(particles, water);
-			particles.single(Particles.Kind.GLINT, tile[0] + within(particles), tile[1] + within(particles),
-				GLINT_HEIGHT, particles.between(GLINT_SHORT, GLINT_LONG), GLINT_SIZE, GLINT_COLOUR);
+			double room = roomIn(tile);
+			if (room > 0)
+			{
+				particles.single(Particles.Kind.GLINT, tile[0] + particles.between(-room, room),
+					tile[1] + particles.between(-room, room), GLINT_HEIGHT, particles.between(GLINT_SHORT, GLINT_LONG),
+					GLINT_SIZE, GLINT_COLOUR);
+			}
 		}
 		spawnLiving(particles, on, x, y, step, amount);
 	}

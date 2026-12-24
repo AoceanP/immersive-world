@@ -35,7 +35,8 @@ import net.runelite.client.config.Units;
  * WHAT: Settings for Immersive World.
  * FUNCTION: The HD look switch comes first, above the sections (each a @ConfigSection), which group the rest:
  * 1. Footsteps: puffs, footprints, shore ripples, arrival dust, and whose steps count;
- * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath, indoor dust and rain;
+ * 2. Ambience: snowfall, sand wisps, pollen, embers, water glints, falling ash, cold breath, indoor dust,
+ *    weather, sky tint, weather density and snow piles;
  * 3. Living world: falling leaves, fire smoke, fountain mist, butterflies, swamp and cave life, haunted dead trees;
  * 4. Look: particle density, range and quality, and how long footprints last;
  * 5. Debug: the surface grid, closed by default.
@@ -58,6 +59,10 @@ public interface ImmersiveWorldConfig extends Config
 	int MIN_RANGE = 50;
 	int MAX_RANGE = 400;
 	int DEFAULT_RANGE = 100;
+	/** Weather density limits and default, as a percentage of the normal rain and snow. */
+	int MIN_WEATHER = 10;
+	int MAX_WEATHER = 200;
+	int DEFAULT_WEATHER = 100;
 	/** The most particles alive at once at each Quality. */
 	int LOW_LIMIT = 300;
 	int MEDIUM_LIMIT = 600;
@@ -435,7 +440,7 @@ public interface ImmersiveWorldConfig extends Config
 	 * WHAT: Whether weather fronts roll through.
 	 * FUNCTION: Off by default until it is built out. Each region has its own climate (Morytania gloomy, the
 	 * desert dry, Karamja tropical, the north cold); an hourly front brings drizzle or rain that builds and eases, the
-	 * same for everyone there.
+	 * same for everyone there. On snowy ground it snows instead.
 	 * WHY: Weather that changes with the place makes walking somewhere feel like going somewhere.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -443,7 +448,7 @@ public interface ImmersiveWorldConfig extends Config
 	 * THROWS: Nothing.
 	 */
 	@ConfigItem(keyName = "weather", name = "Weather",
-		description = "Drizzle and rain that change with the region", section = AMBIENCE_SECTION, position = 9)
+		description = "Drizzle, rain and snow that change with the region", section = AMBIENCE_SECTION, position = 9)
 	default boolean weather()
 	{
 		return false;
@@ -462,6 +467,44 @@ public interface ImmersiveWorldConfig extends Config
 	@ConfigItem(keyName = "skyTint", name = "Sky tint",
 		description = "The sky darkens while it rains (needs Weather)", section = AMBIENCE_SECTION, position = 10)
 	default boolean skyTint()
+	{
+		return true;
+	}
+
+	/**
+	 * WHAT: How thick the weather is.
+	 * FUNCTION: A percentage of the normal rain and snow, MIN_WEATHER to MAX_WEATHER, 100 by default. It also sets how
+	 * much of the particle limit the weather may use.
+	 * WHY: Rain is the heaviest effect to draw, so turning it down helps a slow computer and leaves everything else
+	 * as it was.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the percentage
+	 * THROWS: Nothing.
+	 */
+	@Range(min = MIN_WEATHER, max = MAX_WEATHER)
+	@Units(Units.PERCENT)
+	@ConfigItem(keyName = "weatherDensity", name = "Weather density",
+		description = "How much rain and snow falls. Lower it if rain slows your game (needs Weather)",
+		section = AMBIENCE_SECTION, position = 11)
+	default int weatherDensity()
+	{
+		return DEFAULT_WEATHER;
+	}
+
+	/**
+	 * WHAT: Whether piles of snow lie on snowy ground.
+	 * FUNCTION: A switch, on by default; it only shows while Weather is on. Never in PvP areas.
+	 * WHY: Rain leaves puddles, and this is what snow leaves.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: true to show them
+	 * THROWS: Nothing.
+	 */
+	@ConfigItem(keyName = "snowPiles", name = "Snow piles",
+		description = "Snow piles up in snowy places and grows while it snows (needs Weather)",
+		section = AMBIENCE_SECTION, position = 12)
+	default boolean snowPiles()
 	{
 		return true;
 	}

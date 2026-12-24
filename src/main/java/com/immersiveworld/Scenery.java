@@ -30,10 +30,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
 import net.runelite.api.DecorativeObject;
+import net.runelite.api.DynamicObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.Model;
 import net.runelite.api.ObjectComposition;
@@ -82,13 +84,15 @@ class Scenery
 	private static final List<String> DEAD_TREE_NAMES = List.of("dead tree", "dying tree");
 	/** The one name the game gives to living and bare trees alike, so its model decides. */
 	private static final String PLAIN_TREE = "tree";
-	/** The name the game gives to pines with needles, bare pine trunks and broken pine stumps alike. */
-	private static final String PINE_TREE = "pine tree";
 	/** Trees the original look leaves alone, as their names don't end in "tree": "Pine", "Palm" and "Jungle palm". */
 	private static final String PINE_NAME = "pine";
 	private static final String PALM_NAME = "palm";
 	/** Palms in pots are too small to drop fronds. */
 	private static final String POTTED_WORD = "potted";
+	/** Words in the names of fountains and waterfalls with no water in them. */
+	private static final List<String> NO_WATER_WORDS = List.of("broken", "(dry)", "rocks");
+	/** Fires that are only lit some of the time under the same name. */
+	private static final String HEARTH_WORD = "fireplace";
 	/** The height the game reports for a model it hasn't measured yet. It isn't a real height. */
 	static final int UNMEASURED_HEIGHT = 1000;
 	/** The least a pine with needles stands, in local units (a tile); lower ones are stumps with ferns around them. */
@@ -258,6 +262,22 @@ class Scenery
 	static final float FOUNTAIN_MIST_SIZE = 50f;
 	/** Fountain mist colour: a pale blue-white. */
 	static final int FOUNTAIN_MIST_COLOUR = 0xE8F4FF;
+	/** The mist and drops of a fountain that runs with blood. */
+	static final int BLOOD_MIST_COLOUR = 0xB0302A;
+	static final int BLOOD_DROP_COLOUR = 0x9E1414;
+	/** A fountain runs with blood when this part of its faces are this strong a red, and few are water blue. */
+	static final double BLOOD_SHARE = 0.025;
+	static final int BLOOD_SATURATION = 5;
+	/** The dry fountain of the Elid quest and the frozen one in Enakhra's Temple, which are only named "Fountain". */
+	private static final Set<Integer> DRY_FOUNTAINS = Set.of(10437, 11007);
+	/** The texture on the water of most old fountains, which Surface doesn't list as no floor uses it. */
+	private static final int FOUNTAIN_TEXTURE = 17;
+	/** There must be more than this many red faces for each blue one, or it's water beside something red. */
+	static final int RED_FOR_BLUE = 2;
+	/** The hues of the game's water, and how strong they are at least. */
+	static final int WATER_HUE_LOW = 24;
+	static final int WATER_HUE_HIGH = 44;
+	static final int WATER_SATURATION = 2;
 
 	// Underground: fungus spores and dust in torch light, both drawn as glowing SPORE specks.
 	/** A fungus's top when its model doesn't say, in local units. */
@@ -325,7 +345,7 @@ class Scenery
 		final double x;
 		final double y;
 		final double top;
-		// Two colours to pick between, such as two shades of leaf.
+		// Two colours to pick between, such as two shades of leaf; for a fountain, its mist's and its drops'.
 		final int colourA;
 		final int colourB;
 		// What only the HD look needs, or null while it's off.
@@ -363,6 +383,20 @@ class Scenery
 			this.top = Checks.above(top, 0, "top");
 			this.colourA = colourA;
 			this.colourB = colourB;
+		}
+
+		/**
+		 * WHAT: Whether it's a fountain that runs with blood.
+		 * FUNCTION: By the colour of its drops.
+		 * WHY: The HD look picks its own reds.
+		 * PRE: None.
+		 * POST: Nothing changes.
+		 * RETURN: true when it does
+		 * THROWS: Nothing.
+		 */
+		boolean isBloody()
+		{
+			return source == Source.FOUNTAIN && colourB == BLOOD_DROP_COLOUR;
 		}
 	}
 
@@ -405,6 +439,9 @@ class Scenery
 	private final Map<Integer, Source> shapes = new HashMap<>();
 	// What the HD look measured of each object, so each model is only measured once.
 	private final Map<Integer, Measured> measured = new HashMap<>();
+	/** The tallest each fountain has been seen, and whether each runs with blood, by object id. */
+	private final Map<Integer, Double> fountainTops = new HashMap<>();
+	private final Map<Integer, Boolean> bloody = new HashMap<>();
 	// The last survey, one list per source.
 	private final List<Spot> trees = new ArrayList<>();
 	private final List<Spot> deadTrees = new ArrayList<>();
@@ -472,7 +509,7 @@ class Scenery
 	 * FUNCTION: Lower-cases the name, then checks in order:
 	 * 1. "dead tree" or "dying tree" is a DEAD_TREE;
 	 * 2. names with "dead", "dying", "stump", "patch", "fallen", "burnt", "unlit", "altar" or "wood" are NONE;
-	 * 3. "fountain" or "waterfall" is a FOUNTAIN;
+	 * 3. "fountain" or "waterfall" is a FOUNTAIN, unless it's broken, dry or only the rocks beside one;
 	 * 4. "fire", "torch" or "brazier" is a FIRE;
 	 * 5. "fungus", "fungi", "mushroom" or "toadstool" is FUNGUS;
 	 * 6. "tree", anything ending in " tree", or a bare oak, willow, maple, yew, teak or mahogany is a TREE.
@@ -502,7 +539,7 @@ class Scenery
 		}
 		if (lower.contains("fountain") || lower.contains("waterfall"))
 		{
-			return Source.FOUNTAIN;
+			return NO_WATER_WORDS.stream().anyMatch(lower::contains) ? Source.NONE : Source.FOUNTAIN;
 		}
 		if (lower.contains("fire") || lower.contains("torch") || lower.contains("brazier"))
 		{
@@ -592,6 +629,8 @@ class Scenery
 		ghostlightDue = 0;
 		dryLeafDue = 0;
 		graveMistDue = 0;
+		fountainTops.clear();
+		bloody.clear();
 	}
 
 	/**
@@ -868,12 +907,12 @@ class Scenery
 	/**
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
 	 * FUNCTION: Reads the name showing now and asks sourceFor() what it gives off. If it's not NONE, builds a Spot at
-	 * the object's centre, with its top from topOf(). A tree gets its leaf colours, and a dead tree gets DRY_LEAF and
-	 * ASH_LEAF for its leaves. In the HD look, living pines and palms not named "tree" count too, and every spot
-	 * gets a Detail.
+	 * the object's centre, with its top from topOf(), or steadyTop() for a fountain. A tree gets its leaf colours, a
+	 * dead tree DRY_LEAF and ASH_LEAF for its leaves, and a fountain the colours of its water. In the HD look, living
+	 * pines and palms not named "tree" count too, and every spot gets a Detail.
 	 * WHY: One place that turns an object into a spot.
 	 * PRE: Client thread.
-	 * POST: spots may grow; the source, shape and measured caches may fill in.
+	 * POST: spots may grow; the source, shape, measured and fountain caches may fill in.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
@@ -910,9 +949,102 @@ class Scenery
 			colourA = DRY_LEAF;
 			colourB = ASH_LEAF;
 		}
-		double top = topOf(source, model);
+		else if (source == Source.FOUNTAIN)
+		{
+			boolean blood = isBlood(id, model);
+			colourA = blood ? BLOOD_MIST_COLOUR : FOUNTAIN_MIST_COLOUR;
+			colourB = blood ? BLOOD_DROP_COLOUR : Effects.SPLASH_COLOUR;
+		}
+		double top = source == Source.FOUNTAIN ? steadyTop(id, model) : topOf(source, model);
 		Detail detail = hdLook ? detailFor(id, source, name, model, top) : null;
 		spots.add(new Spot(source, at.getX(), at.getY(), top, colourA, colourB, detail));
+	}
+
+	/**
+	 * WHAT: How tall a fountain is, however its water moves.
+	 * FUNCTION: The tallest topOf() has given for this id so far.
+	 * WHY: A fountain's height goes up and down as its water plays. Spray and drops that followed it jumped about.
+	 * PRE: Client thread; model may be null.
+	 * POST: The tallest height is remembered until clear(), unless the model isn't loaded yet.
+	 * RETURN: the top, in local units
+	 * THROWS: Nothing.
+	 */
+	double steadyTop(int id, Renderable model)
+	{
+		double now = topOf(Source.FOUNTAIN, model);
+		int says = model == null ? 0 : model.getModelHeight();
+		boolean known = says > 0 && says != UNMEASURED_HEIGHT || model != null && model.getModel() != null;
+		return known ? fountainTops.merge(id, now, Math::max) : now;
+	}
+
+	/**
+	 * WHAT: Whether a fountain or waterfall runs with blood.
+	 * FUNCTION: Reads its model once through runsRed() and remembers the answer. A model that isn't loaded yet
+	 * counts as water and is looked at again next time.
+	 * WHY: The fountains of the vampyres and other dark places shouldn't throw white water.
+	 * PRE: Client thread; model may be null.
+	 * POST: The blood cache may fill in.
+	 * RETURN: true when it does
+	 * THROWS: Nothing.
+	 */
+	boolean isBlood(int id, Renderable model)
+	{
+		Boolean known = bloody.get(id);
+		if (known != null)
+		{
+			return known;
+		}
+		Model mesh = model == null ? null : model.getModel();
+		if (mesh == null || mesh.getUnlitFaceColors() == null && mesh.getFaceColors1() == null)
+		{
+			return false;
+		}
+		boolean red = runsRed(mesh);
+		bloody.put(id, red);
+		return red;
+	}
+
+	/**
+	 * WHAT: Whether the water in a model is red.
+	 * FUNCTION: Counts the strongly red faces, and the ones that are water blue or have a water texture. It's blood
+	 * with at least BLOOD_SHARE of the faces red, and more than RED_FOR_BLUE of them for each blue one. The unlit
+	 * colours are read when the game keeps them, otherwise the lit ones, whose hue and strength are the same.
+	 * WHY: Blood fountains share their names with every other fountain. Counting the blue faces too keeps a waterfall
+	 * with red flowers beside it a waterfall.
+	 * PRE: mesh isn't null.
+	 * POST: Nothing changes.
+	 * RETURN: true when it is
+	 * THROWS: Nothing.
+	 */
+	static boolean runsRed(Model mesh)
+	{
+		short[] unlit = mesh.getUnlitFaceColors();
+		int[] lit = mesh.getFaceColors1();
+		short[] textures = mesh.getFaceTextures();
+		int colours = unlit != null ? unlit.length : lit == null ? 0 : lit.length;
+		int count = Math.min(mesh.getFaceCount(), colours);
+		int red = 0;
+		int blue = 0;
+		for (int face = 0; face < count; face++)
+		{
+			if (textures != null && face < textures.length && textures[face] != NO_TEXTURE)
+			{
+				blue += textures[face] == FOUNTAIN_TEXTURE || Surface.isWaterTexture(textures[face]) ? 1 : 0;
+				continue;
+			}
+			int hsl = unlit != null ? unlit[face] : lit[face];
+			int hue = (hsl >> HUE_SHIFT) & HUE_MASK;
+			int saturation = (hsl >> SATURATION_SHIFT) & SATURATION_MASK;
+			if (hue == 0 && saturation >= BLOOD_SATURATION)
+			{
+				red++;
+			}
+			else if (hue >= WATER_HUE_LOW && hue <= WATER_HUE_HIGH && saturation >= WATER_SATURATION)
+			{
+				blue++;
+			}
+		}
+		return red > 0 && red >= count * BLOOD_SHARE && red > blue * RED_FOR_BLUE;
 	}
 
 	/**
@@ -967,8 +1099,10 @@ class Scenery
 	/**
 	 * WHAT: What one object gives off, by its name and, for some trees, its shape.
 	 * FUNCTION: Looks up what the name gives off (sorting it once per name). A plain "Tree" is then checked against
-	 * its model through shapeFor(), a "Pine tree" through pineOf(), and a dead tree under snow gives off nothing.
-	 * WHY: The game gives living and bare trees the same names, so the name alone can't tell.
+	 * its model through shapeFor(), any tree with needles through pineOf(), and a dead tree under snow gives off
+	 * nothing. A fireplace gives off nothing while it isn't lit.
+	 * WHY: The game gives living and bare trees the same names, and lit and cold fireplaces too, so the name alone
+	 * can't tell. Every kind of pine is checked, as a stonepine's bare trunk is an object of its own.
 	 * PRE: Client thread; name isn't null; model may be null.
 	 * POST: The source and shape caches may fill in.
 	 * RETURN: the source, or NONE
@@ -978,11 +1112,19 @@ class Scenery
 	{
 		Source source = sources.computeIfAbsent(name, Scenery::sourceOf);
 		String plain = name.trim();
+		if (source == Source.FOUNTAIN && DRY_FOUNTAINS.contains(id))
+		{
+			return Source.NONE;
+		}
 		if (source == Source.TREE && plain.equalsIgnoreCase(PLAIN_TREE))
 		{
 			return shapeFor(id, model);
 		}
-		if (source == Source.TREE && plain.equalsIgnoreCase(PINE_TREE))
+		if (source == Source.FIRE && plain.toLowerCase(Locale.ROOT).contains(HEARTH_WORD))
+		{
+			return isBurning(model) ? Source.FIRE : Source.NONE;
+		}
+		if (source == Source.TREE && Detail.hasNeedles(plain.toLowerCase(Locale.ROOT)))
 		{
 			return pineOf(shapeFor(id, model), topOf(source, model));
 		}
@@ -990,7 +1132,21 @@ class Scenery
 	}
 
 	/**
-	 * WHAT: What a "Pine tree", "Pine" or "Palm" gives off.
+	 * WHAT: Whether a fireplace is lit.
+	 * FUNCTION: True when the game is playing an animation on it.
+	 * WHY: Lit and cold fireplaces are both named "Fireplace", but only flames move. The cold ones smoked too.
+	 * PRE: Client thread; model may be null, which counts as cold.
+	 * POST: Nothing changes.
+	 * RETURN: true when it's lit
+	 * THROWS: Nothing.
+	 */
+	static boolean isBurning(Renderable model)
+	{
+		return model instanceof DynamicObject && ((DynamicObject) model).getAnimation() != null;
+	}
+
+	/**
+	 * WHAT: What a tree with needles, a "Pine" or a "Palm" gives off.
 	 * FUNCTION: A TREE when its model has needles and stands at least STANDING_PINE tall, otherwise NONE.
 	 * WHY: Around the Chasm of Fire bare trunks and broken stumps are named "Pine tree" too, and leaves fell from
 	 * them. They're burnt wood in a living forest, not haunted trees, so they give off nothing, not even wisps.
@@ -1357,13 +1513,13 @@ class Scenery
 			particles.drift(Particles.Kind.MIST, fountain.x + near(particles, SPRAY_REACH),
 				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 0, 0,
 				particles.between(MIST_RISE_LOW, MIST_RISE_HIGH), particles.between(MIST_SHORT, MIST_LONG),
-				FOUNTAIN_MIST_SIZE, FOUNTAIN_MIST_COLOUR);
+				FOUNTAIN_MIST_SIZE, fountain.colourA);
 		}
 		for (int i = 0; dropletDue >= 1 && i < most; i++, dropletDue--)
 		{
 			Spot fountain = pick(particles, fountains);
 			particles.burst(Particles.Kind.DROPLET, fountain.x + near(particles, SPRAY_REACH),
-				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 1, 1, Effects.SPLASH_COLOUR);
+				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 1, 1, fountain.colourB);
 		}
 		for (int i = 0; sporeDue >= 1 && i < most; i++, sporeDue--)
 		{

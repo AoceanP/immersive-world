@@ -362,6 +362,32 @@ public class BridgeTest
 	}
 
 	/**
+	 * WHAT: Checks which things still hide rain far from you.
+	 * FUNCTION: Puts a tall and then a low object past the near reach but inside the far one, and checks only the tall
+	 * one hides what's under it. Then measures to objects of several tiles with isNear().
+	 * WHY: Gathering every small thing out to the rain's edge was slow, but houses and trees must still hide it.
+	 * PRE: None.
+	 * POST: The far tile holds an object.
+	 * RETURN: Nothing.
+	 * THROWS: AssertionError when a check fails.
+	 */
+	@Test
+	public void onlyTallThingsHideFarAway()
+	{
+		int you = MIDDLE_TILE + Occlusion.OCCLUDER_RADIUS + 1;
+		for (int height : Arrays.asList(Occlusion.TALL_HEIGHT, Occlusion.TALL_HEIGHT - 1))
+		{
+			tiles[GROUND_FLOOR][MIDDLE_TILE][MIDDLE_TILE] = fake(Tile.class, holding(flat(WALL_TOP, height)));
+			occlusion.collect(view, GROUND_FLOOR, you, MIDDLE_TILE, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+			assertEquals(height == Occlusion.TALL_HEIGHT,
+				occlusion.hides(MIDDLE_SPOT, MIDDLE_SPOT, UNDER_DECK, CANVAS_WIDTH / 2.0, CANVAS_HEIGHT / 2.0));
+		}
+		assertTrue(Occlusion.isNear(new Point(0, 5), new Point(4, 5), 10, 5, 6));
+		assertFalse(Occlusion.isNear(new Point(0, 5), new Point(3, 5), 10, 5, 6));
+		assertFalse(Occlusion.isNear(new Point(0, 5), null, 10, 5, 6));
+	}
+
+	/**
 	 * WHAT: Whether a spot under the middle of the screen is hidden.
 	 * FUNCTION: Runs collect() around the middle tile, then asks hides() about its centre, height above the ground.
 	 * WHY: The camera looks straight down at that spot.
@@ -372,7 +398,7 @@ public class BridgeTest
 	 */
 	private boolean hiddenAt(double height)
 	{
-		occlusion.collect(view, GROUND_FLOOR, MIDDLE_TILE, MIDDLE_TILE, NEAR_REACH);
+		occlusion.collect(view, GROUND_FLOOR, MIDDLE_TILE, MIDDLE_TILE, NEAR_REACH, NEAR_REACH);
 		return occlusion.hides(MIDDLE_SPOT, MIDDLE_SPOT, height, CANVAS_WIDTH / 2.0, CANVAS_HEIGHT / 2.0);
 	}
 

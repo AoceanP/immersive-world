@@ -144,12 +144,9 @@ final class Detail
 	 */
 	static TreeLook lookOf(String lower, boolean snowy)
 	{
-		for (String word : NEEDLE_WORDS)
+		if (hasNeedles(lower))
 		{
-			if (lower.contains(word))
-			{
-				return snowy || lower.contains("arctic") ? TreeLook.SNOWY_PINE : TreeLook.PINE;
-			}
+			return snowy || lower.contains("arctic") ? TreeLook.SNOWY_PINE : TreeLook.PINE;
 		}
 		for (String word : TROPICAL_WORDS)
 		{
@@ -179,6 +176,20 @@ final class Detail
 			return TreeLook.MAGIC;
 		}
 		return lower.contains("oak") ? TreeLook.OAK : TreeLook.TREE;
+	}
+
+	/**
+	 * WHAT: Whether a tree with this name has needles.
+	 * FUNCTION: Looks for each of NEEDLE_WORDS in it.
+	 * WHY: Those trees drop needles, and the bare ones among them drop nothing.
+	 * PRE: lower is lower case.
+	 * POST: Nothing changes.
+	 * RETURN: true when it does
+	 * THROWS: Nothing.
+	 */
+	static boolean hasNeedles(String lower)
+	{
+		return NEEDLE_WORDS.stream().anyMatch(lower::contains);
 	}
 
 	/**

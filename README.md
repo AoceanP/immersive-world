@@ -1,6 +1,6 @@
 # Immersive World
 
-In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. Turn on Weather and drizzle and rain roll through each region, so Morytania is often damp, Karamja gets tropical downpours and the desert stays dry. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
+In the base game the ground never reacts to you. Immersive World changes that. Grass flicks up as you walk through it, sand and snow keep your footprints for a while, puddles splash and the shore ripples as you pass. The weather follows the ground too: snow drifts down over snowy ground, sand blows across deserts, pollen floats over fields, embers rise from lava and light glints on the water. Turn on Weather and drizzle and rain roll through each region, so Morytania is often damp, Karamja gets tropical downpours, the desert stays dry and the snowy north gets snow instead. And the world around you comes alive: leaves fall from trees, fires smoke and spark, fountains throw off mist, butterflies flutter over meadows, fireflies blink over swamps, and bats and fish stir in caves. Effects stay hidden behind walls, roofs, cliffs, docks and boats. Everything is drawn on your client only. Nobody else sees it, and nothing changes how the game plays.
 
 Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immersive Diaries, Immersive Drops, Immersive Hitsplats and Immersive Pets.
 
@@ -12,7 +12,7 @@ Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immer
 - **Trees:** each tree drops its own leaf, swinging down and shuffling over the ground when a gust comes by. Pines drop needles, dusted with snow in the cold, and palms drop whole fronds. Once in a long while a pine cone, an acorn or a coconut falls and bounces.
 - **Your steps:** blades of grass, low rolls of dust, boot prints with a heel, and proper splashes. When you teleport in, dust curls away from you with a ring of mist.
 - **Out in the open:** near and far snowflakes, long threads of sand with a rare small whirl, dandelion seeds, butterflies that glide and land, bubbling lava, light shimmering on water, and breath that drifts away.
-- **Fires and fountains:** smoke curls and leans, sparks trail behind, and firelight flickers on the ground. Water spills down a fountain's tiers.
+- **Fires and fountains:** smoke curls and leans, sparks trail behind, and firelight flickers on the ground. Water spills down a fountain's tiers, and blood fountains and bloody waterfalls run red.
 - **Swamps, graves and caves:** calm, low mist, fireflies with trails, ghost flames that light the ground, bats with real wings, and drips that splash.
 
 ## What the ground does
@@ -51,11 +51,14 @@ The plugin looks at the ground around you every game tick and picks the weather 
 
 Weather is off by default for now while it's being built out. Turn it on under Ambience.
 
-Each part of the world has its own climate, and a new weather front rolls in every hour. Morytania and the Wilderness are often wet, Karamja and its neighbours get tropical downpours, Tirannwn has lots of drizzle, the Fremennik Province is cold and wet (dry over snowy ground), Varlamore is warm and mostly clear, and the desert stays dry. A wet front starts as drizzle, builds to rain and eases off again. Everyone in the same region sees the same sky, because it comes from the clock rather than from chance on your computer.
+Each part of the world has its own climate, and a new weather front rolls in every hour. Morytania and the Wilderness are often wet, Karamja and its neighbours get tropical downpours, Tirannwn has lots of drizzle, the Fremennik Province is cold and wet (with snow over snowy ground), Varlamore is warm and mostly clear, and the desert stays dry. A wet front starts as drizzle, builds to rain and eases off again. Everyone in the same region sees the same sky, because it comes from the clock rather than from chance on your computer.
 
-- **Rain:** thin streaks of different sizes fall at a slant with the wind across everything you can see (up to 32 tiles away), sweeping through in heavier sheets as it gusts. Each lands with a splash ring and, on Medium quality and up, a little crown of droplets. On water and puddles near you it makes rings instead. It never falls under a roof. Drizzle is lighter and slower.
-- **Sky tint:** the sky darkens while it rains, with paler rain haze in the distance. It's lighter under a roof and always kept faint in PvP areas, so it never hides anyone, and it doesn't show over snow, where no rain falls. Turn it off with **Sky tint** under Ambience.
-- **Wet ground:** the longer it rains, the wetter the ground gets. Puddles fill on dirt paths and stone, trees drip from their leaves and roofs drip along their edges. They carry on for a few minutes after the rain stops while everything dries. The puddles sit in the same places for everyone.
+- **Rain:** thin streaks of different sizes fall at a slant with the wind across everything you can see (about 32 tiles away), sweeping through in heavier sheets as it gusts. Each lands with a splash ring and, on Medium quality and up, a little crown of droplets. On water and puddles near you it makes rings instead. It never falls under a roof. Drizzle is lighter and slower.
+- **Sky tint:** the sky darkens while it rains, with paler rain haze in the distance. It's lighter under a roof and always kept faint in PvP areas, so it never hides anyone, and it doesn't show in snowy places, where no rain falls. Turn it off with **Sky tint** under Ambience.
+- **Wet ground:** the longer it rains, the wetter the ground gets. Puddles fill on dirt paths and stone, trees drip from their leaves and roofs drip along their edges. They carry on for a few minutes after the rain stops while everything dries. The puddles sit in the same places for everyone, on ground that's close to flat.
+- **Snow:** wherever some of the ground near you is snow, it snows instead of raining, thickest when the front is at its strongest. Small piles of snow, made with the game's own models, lie on bare snowy ground, mostly beside walls, trees and rocks. They grow while it snows, sink slowly after, and flatten when you walk over them. They never cover items, and you can't click them. Turn them off with **Snow piles** under Ambience.
+
+**Weather density** under Ambience sets how much rain and snow falls. Rain is the heaviest effect to draw, so turn this down first if it slows your game.
 
 Weather fades in and out over about forty seconds. After a teleport you arrive in whatever weather is there. Caves, dungeons and instances stay dry.
 
@@ -65,7 +68,7 @@ The plugin also looks at the objects near you every game tick: trees, dead trees
 
 - **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Stumps and broken trees stay bare.
 - **Haunted dead trees:** pale will-o'-wisps drift around dead and bare trees, pulsing and bobbing as they go, while a few dry grey leaves fall and cold mist hugs the roots. Bare trees the game simply calls "Tree", like the ones in the Wilderness, are spotted by their shape, so they no longer drop green leaves.
-- **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet.
+- **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet, and a fireplace only smokes while its fire is burning.
 - **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
 - **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.
 - **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
@@ -97,7 +100,7 @@ Readings are cached for the whole loaded area, so walking costs almost nothing. 
 
 - **HD look** (on), at the top
 - **Footsteps:** Footsteps, Footprints, Shore ripples, Arrival dust (all on), Whose steps (Only me)
-- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out), Sky tint (on, needs Weather)
+- **Ambience:** Snowfall, Sand wisps, Pollen, Embers, Water glints, Falling ash, Cold breath, Indoor dust (all on), Weather (off by default while it's being built out), Sky tint (on, needs Weather), Weather density (100%, needs Weather), Snow piles (on, needs Weather)
 - **Living world:** Falling leaves, Fire smoke, Fountain mist, Butterflies, Swamp life, Cave life, Haunted dead trees (all on)
 - **Look:** Particle density (100%, from 25% to 200%), Particle range (100%, from 50% to 400%), Particle quality (High; Low, Medium or High), Footprint time (10 seconds, from 3 to 30)
 - **Debug** (closed by default): Surface grid (off), Grid size (6 tiles), Show occluders (off)
@@ -114,7 +117,7 @@ If an effect shows through a wall, roof, tree or boat, turn on **Show occluders*
 
 Immersive World only reads what the game already draws: the floor under you and around you, the objects you can see, and where you and others are standing. It never changes the ground, the scene, any player or NPC, menus or input, and it doesn't show anything you can't already see. Effects fade in and out smoothly and never flash.
 
-In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man Standing and Bounty worlds), other players' footsteps are always off, so they can't show where anyone went. The sky tint is kept faint and puddles aren't drawn, so weather never hides anyone. Your own steps, NPC steps, the rest of the weather and the living world carry on. This is automatic and has no setting.
+In PvP areas (the Wilderness, and PvP, Deadman, high-risk, PvP Arena, Last Man Standing and Bounty worlds), other players' footsteps are always off, so they can't show where anyone went. The sky tint is kept faint, and puddles and snow piles aren't drawn, so weather never hides anyone. Your own steps, NPC steps, the rest of the weather and the living world carry on. This is automatic and has no setting.
 
 ## Credits
 

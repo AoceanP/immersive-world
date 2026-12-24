@@ -93,6 +93,8 @@ final class Occlusion
 	 * past it (Particle range above about 320%) isn't hidden, which keeps the work each frame bounded.
 	 */
 	static final int MAX_OCCLUDER_RADIUS = Weather.MAX_RAIN_TILES + OCCLUDER_SPARE;
+	/** Past the scenery's own reach only walls and objects at least this tall are kept, in local units. */
+	static final int TALL_HEIGHT = 200;
 	/** How much nearer the camera a wall or object must be to hide a spot, in local units (half a tile). */
 	static final double DEPTH_MARGIN = Ground.TILE_SIZE / 2.0;
 	/**
@@ -410,14 +412,16 @@ final class Occlusion
 	 * tiles, plus OCCLUDER_SPARE, at least OCCLUDER_RADIUS and at most MAX_OCCLUDER_RADIUS) and the highest floor
 	 * the game is drawing, then keeps the walls and objects on each floor from yours up to that one, the floor tiles
 	 * above yours, the raised ground on yours, and the boats nearby. Higher floors are walked too, for the tiles the
-	 * game still draws there (see collectLevel()).
-	 * WHY: Once a frame is enough; every effect is then tested against the same list.
+	 * game still draws there (see collectLevel()). Past near tiles, low walls and
+	 * objects are left out.
+	 * WHY: Once a frame is enough; every effect is then tested against the same list. Rain covers about ten times the
+	 * ground the scenery does, and gathering every fence and flower out there took longer than drawing the rain.
 	 * PRE: Client thread, while rendering; view is the top-level view and isn't null.
 	 * POST: The occluders are replaced.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	void collect(WorldView view, int plane, int sceneX, int sceneY, int reach)
+	void collect(WorldView view, int plane, int sceneX, int sceneY, int reach, int near)
 	{
 		occluders.clear();
 		cameraX = client.getCameraX();
@@ -434,6 +438,7 @@ final class Occlusion
 			return;
 		}
 		int radius = Math.min(MAX_OCCLUDER_RADIUS, Math.max(OCCLUDER_RADIUS, reach + OCCLUDER_SPARE));
+		int close = Math.min(radius, Math.max(OCCLUDER_RADIUS, near + OCCLUDER_SPARE));
 		int cameraTileX = (int) Math.floor(cameraX / Ground.TILE_SIZE);
 		int cameraTileY = (int) Math.floor(cameraY / Ground.TILE_SIZE);
 		boolean roofsHidden = client.getVarbitValue(VarbitID.OPTION_HIDE_ROOFTOPS) != 0
@@ -442,7 +447,8 @@ final class Occlusion
 			: topLevel(view.getTileSettings(), plane, tiles.length, sceneX, sceneY, cameraTileX, cameraTileY);
 		for (int level = plane; level < tiles.length; level++)
 		{
-			collectLevel(tiles[level], view.getTileSettings(), level, top, level > plane, sceneX, sceneY, radius);
+			collectLevel(tiles[level], view.getTileSettings(), level, top, level > plane, sceneX, sceneY, radius,
+				close);
 		}
 		collectGround(view, scene, plane, sceneX, sceneY, radius);
 		collectBoats(view, sceneX, sceneY, radius);
@@ -487,7 +493,8 @@ final class Occlusion
 	 * WHAT: Keeps the walls and objects on one floor within the radius, and its floor tiles when it's above yours.
 	 * FUNCTION: Walks the tiles within radius of (sceneX, sceneY). Each tile the game is drawing (isDrawn()) goes
 	 * to collectTile() and keepLaid(), with the tile under it when it's a bridge, and on a floor above yours each
-	 * floored one is also kept through keepTile().
+	 * floored one is also kept through keepTile(). Tiles further than close go to collectTall() instead, and
+	 * keep only their floors.
 	 * WHY: The same walk serves every floor drawn; flat roofs and upper floors are floor tiles, not objects. Under a
 	 * bridge the game moves the deck down a floor and hangs the real ground, with its walls and objects, below it, so
 	 * the walls of flooded caves and the hulls of moored ships are only found there.
@@ -498,7 +505,7 @@ final class Occlusion
 	 * THROWS: Nothing.
 	 */
 	private void collectLevel(Tile[][] level, byte[][][] settings, int floor, int top, boolean above, int sceneX,
-		int sceneY, int radius)
+		int sceneY, int radius, int close)
 	{
 		int fromX = Math.max(0, sceneX - radius);
 		int fromY = Math.max(0, sceneY - radius);
@@ -509,6 +516,15 @@ final class Occlusion
 				Tile tile = level[x][y];
 				if (tile != null && isDrawn(settings, floor, tile.getRenderLevel(), top, x, y))
 				{
+					if (Math.max(Math.abs(x - sceneX), Math.abs(y - sceneY)) > close)
+					{
+						collectTall(tile, fromX, fromY, sceneX, sceneY, close);
+						if (above && hasFloor(tile))
+						{
+							keepTile(tile, floor, null);
+						}
+						continue;
+					}
 					collectTile(tile, null, false, fromX, fromY);
 					keepLaid(tile, above || rises(settings, floor, x, y));
 					Tile under = tile.getBridge();
@@ -524,6 +540,80 @@ final class Occlusion
 				}
 			}
 		}
+	}
+
+	/**
+	 * WHAT: Keeps what's tall on a tile far from you.
+	 * FUNCTION: As collectTile(), but only a wall or object isTall() counts, and decorations are skipped. An object
+	 * that also covers a tile within close of you counts whatever its height.
+	 * WHY: Far away only houses and trees hide enough rain to notice.
+	 * PRE: Client thread, while rendering; tile isn't null; (fromX, fromY) is the walk's south-west tile, and
+	 * (sceneX, sceneY) yours.
+	 * POST: Occluders may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void collectTall(Tile tile, int fromX, int fromY, int sceneX, int sceneY, int close)
+	{
+		WallObject wall = tile.getWallObject();
+		if (wall != null && wall.getLocalLocation() != null && isTall(wall.getRenderable1()))
+		{
+			keepModel(wall.getConvexHull(), depthOf(wall.getLocalLocation(), null), false, null, wall.getRenderable1(),
+				wall.getX(), wall.getY(), wall.getZ(), 0);
+		}
+		if (wall != null && wall.getLocalLocation() != null && isTall(wall.getRenderable2()))
+		{
+			keepModel(wall.getConvexHull2(), depthOf(wall.getLocalLocation(), null), false, null,
+				wall.getRenderable2(), wall.getX(), wall.getY(), wall.getZ(), 0);
+		}
+		GameObject[] objects = tile.getGameObjects();
+		if (objects == null)
+		{
+			return;
+		}
+		Point here = tile.getSceneLocation();
+		for (GameObject object : objects)
+		{
+			Point min = object == null ? null : object.getSceneMinLocation();
+			if (min != null && object.getLocalLocation() != null && !(object.getRenderable() instanceof Actor)
+				&& (isTall(object.getRenderable()) || isNear(min, object.getSceneMaxLocation(), sceneX, sceneY, close))
+				&& firstTile(here.getX(), here.getY(), min.getX(), min.getY(), fromX, fromY))
+			{
+				keepModel(object.getConvexHull(), depthOf(object.getLocalLocation(), null), false, null,
+					object.getRenderable(), object.getX(), object.getY(), object.getZ(), object.getModelOrientation());
+			}
+		}
+	}
+
+	/**
+	 * WHAT: Whether any of an object's tiles is near you.
+	 * FUNCTION: Finds its tile nearest to (sceneX, sceneY) and measures to that.
+	 * WHY: A wide object is kept by its south-west tile, which can be far away while the rest is beside you.
+	 * PRE: min isn't null; max may be, for an object of one tile.
+	 * POST: Nothing changes.
+	 * RETURN: true when one is within close tiles
+	 * THROWS: Nothing.
+	 */
+	static boolean isNear(Point min, Point max, int sceneX, int sceneY, int close)
+	{
+		Point end = max == null ? min : max;
+		int x = Math.max(min.getX(), Math.min(end.getX(), sceneX));
+		int y = Math.max(min.getY(), Math.min(end.getY(), sceneY));
+		return Math.max(Math.abs(x - sceneX), Math.abs(y - sceneY)) <= close;
+	}
+
+	/**
+	 * WHAT: Whether a wall or object is tall enough to hide rain far away.
+	 * FUNCTION: Compares the height it reports with TALL_HEIGHT.
+	 * WHY: See collectTall().
+	 * PRE: Client thread; model may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true when it is
+	 * THROWS: Nothing.
+	 */
+	private static boolean isTall(Renderable model)
+	{
+		return model != null && model.getModelHeight() >= TALL_HEIGHT;
 	}
 
 	/**

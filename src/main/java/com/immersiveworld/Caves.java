@@ -229,6 +229,7 @@ class Caves
 	/**
 	 * WHAT: Notes where the water is.
 	 * FUNCTION: Keeps for fish only the water tiles whose four neighbours are all water too: the middle of a pool.
+	 * Tiles with a bank across them don't count as water.
 	 * WHY: A fish leaping out of a one-tile puddle, or landing on rock, would look wrong. A middle tile has water all
 	 * round: a leap or a rise stays inside it, and so does a swimmer's circle (at most Particles.SWIM_RADIUS plus
 	 * SWIM_WOBBLE from its middle, less than half a tile).
@@ -244,15 +245,18 @@ class Caves
 		Set<Long> wet = new HashSet<>();
 		for (double[] tile : water)
 		{
-			wet.add(keyOf(tile[0], tile[1]));
+			if (Ambience.roomIn(tile) > 0)
+			{
+				wet.add(keyOf(tile[0], tile[1]));
+			}
 		}
 		double step = Ground.TILE_SIZE;
 		for (double[] tile : water)
 		{
 			double x = tile[0];
 			double y = tile[1];
-			if (wet.contains(keyOf(x + step, y)) && wet.contains(keyOf(x - step, y)) && wet.contains(keyOf(x, y + step))
-				&& wet.contains(keyOf(x, y - step)))
+			if (wet.contains(keyOf(x, y)) && wet.contains(keyOf(x + step, y)) && wet.contains(keyOf(x - step, y))
+				&& wet.contains(keyOf(x, y + step)) && wet.contains(keyOf(x, y - step)))
 			{
 				pool.add(tile);
 			}

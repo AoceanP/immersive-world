@@ -63,6 +63,8 @@ class Ground
 	private Surface.Kind[][] cache;
 	// Which cached tiles are swamp water, filled in alongside the kinds.
 	private boolean[][] swampCache;
+	// Which cached tiles are water from edge to edge, with no bank in them.
+	private boolean[][] fullCache;
 	private int cachedPlane = -1;
 	private int cachedBaseX;
 	private int cachedBaseY;
@@ -92,6 +94,8 @@ class Ground
 		int hsl = Surface.HIDDEN_COLOUR;
 		/** The first texture id, or Surface.NO_TEXTURE. */
 		int texture = Surface.NO_TEXTURE;
+		/** True when the whole tile is one floor, or every part of it that's drawn is water. */
+		boolean full = true;
 		/** The kind from Surface.classify(). */
 		Surface.Kind kind = Surface.Kind.NONE;
 
@@ -129,7 +133,7 @@ class Ground
 
 	/**
 	 * WHAT: Forgets every cached tile.
-	 * FUNCTION: Drops the kind cache and the swamp flags.
+	 * FUNCTION: Drops the kind cache and the swamp and full water flags.
 	 * WHY: A new scene or a hop means new tiles.
 	 * PRE: Client thread.
 	 * POST: The next kindAt() reads again.
@@ -140,6 +144,7 @@ class Ground
 	{
 		cache = null;
 		swampCache = null;
+		fullCache = null;
 		cachedPlane = -1;
 	}
 
@@ -187,6 +192,7 @@ class Ground
 		{
 			cache = new Surface.Kind[tiles[plane].length][tiles[plane][0].length];
 			swampCache = new boolean[tiles[plane].length][tiles[plane][0].length];
+			fullCache = new boolean[tiles[plane].length][tiles[plane][0].length];
 			cachedPlane = plane;
 			cachedBaseX = scene.getBaseX();
 			cachedBaseY = scene.getBaseY();
@@ -198,6 +204,7 @@ class Ground
 			kind = reading == null ? Surface.Kind.NONE : reading.kind;
 			cache[sceneX][sceneY] = kind;
 			swampCache[sceneX][sceneY] = reading != null && reading.texture == Surface.SWAMP_TEXTURE;
+			fullCache[sceneX][sceneY] = reading != null && reading.full && kind == Surface.Kind.WATER;
 		}
 		return kind;
 	}
@@ -219,6 +226,76 @@ class Ground
 			return false;
 		}
 		return swampCache[sceneX][sceneY];
+	}
+
+	/**
+	 * WHAT: Whether one scene tile is water from edge to edge.
+	 * FUNCTION: Calls kindAt() so the tile is read and cached, then returns its flag, or false for a tile
+	 * outside the scene.
+	 * WHY: The game cuts banks and shores through the middle of tiles. Those are water underfoot, but light and rings
+	 * put anywhere on them landed on the grass (World #9).
+	 * PRE: Client thread; view isn't null.
+	 * POST: The cache may fill in.
+	 * RETURN: true when it's all water
+	 * THROWS: Nothing.
+	 */
+	boolean fullWaterAt(WorldView view, int sceneX, int sceneY)
+	{
+		return kindAt(view, sceneX, sceneY) == Surface.Kind.WATER && fullCache[sceneX][sceneY];
+	}
+
+	/**
+	 * WHAT: Whether every part of a shaped tile that's drawn is water.
+	 * FUNCTION: Skips triangles with Surface.HIDDEN_COLOUR and looks for a water texture on each of the others.
+	 * WHY: A tile with a bank across it has plain triangles beside its water ones.
+	 * PRE: None; either may be null.
+	 * POST: Nothing changes.
+	 * RETURN: true when at least one is drawn and all that are have a water texture
+	 * THROWS: Nothing.
+	 */
+	static boolean allWater(int[] colours, int[] textures)
+	{
+		if (colours == null || textures == null)
+		{
+			return false;
+		}
+		boolean found = false;
+		for (int i = 0; i < Math.min(colours.length, textures.length); i++)
+		{
+			if (colours[i] == Surface.HIDDEN_COLOUR)
+			{
+				continue;
+			}
+			if (!Surface.isWaterTexture(textures[i]))
+			{
+				return false;
+			}
+			found = true;
+		}
+		return found;
+	}
+
+	/**
+	 * WHAT: Whether a scene tile is close to flat.
+	 * FUNCTION: Compares the highest and lowest of its four corners.
+	 * WHY: Puddles lay tilted on hillsides, and a pile of snow would stick out of one.
+	 * PRE: None; heights may be null, and are [floor][x][y] by corner.
+	 * POST: Nothing changes.
+	 * RETURN: true when its corners are within most local units of each other, or the heights aren't known
+	 * THROWS: Nothing.
+	 */
+	static boolean isFlat(int[][][] heights, int plane, int x, int y, int most)
+	{
+		if (heights == null || plane < 0 || plane >= heights.length || x < 0 || y < 0
+			|| x + 1 >= heights[plane].length || y + 1 >= heights[plane][x].length)
+		{
+			return true;
+		}
+		int[] west = heights[plane][x];
+		int[] east = heights[plane][x + 1];
+		int highest = Math.max(Math.max(west[y], west[y + 1]), Math.max(east[y], east[y + 1]));
+		int lowest = Math.min(Math.min(west[y], west[y + 1]), Math.min(east[y], east[y + 1]));
+		return highest - lowest <= most;
 	}
 
 	/**
@@ -278,9 +355,11 @@ class Ground
 			reading.model = true;
 			reading.hsl = firstDrawn(model.getTriangleColorA());
 			reading.texture = firstTexture(model.getTriangleTextureId());
+			reading.full = allWater(model.getTriangleColorA(), model.getTriangleTextureId());
 		}
 		boolean isWater = reading.overlay == Surface.UNDRAWN_OVERLAY
 			&& isUndrawnWater(view.getTileSettings(), level, sceneX, sceneY);
+		reading.full |= isWater;
 		reading.kind = isWater ? Surface.Kind.WATER
 			: Surface.classify(reading.underlay, reading.overlay, reading.hsl, reading.texture);
 		return reading;

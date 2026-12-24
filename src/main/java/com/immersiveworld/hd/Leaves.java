@@ -323,13 +323,13 @@ final class Leaves
 				shadow = 7;
 				return;
 			}
-			size = field.between(4.6, 6.2);
+			size = field.between(3.6, 4.8);
 			drop = field.between(62, 84);
 			reach = field.between(10, 22);
-			light = 0.75;
+			light = 0.45;
 			spinRate = field.near(2.6);
 			shadow = 5;
-			stay = field.between(4, 7);
+			stay = field.between(2.5, 4);
 		}
 
 		/** One side of a sprig's needles, pointing out this far. */

@@ -81,6 +81,8 @@ final class Waters
 	static final class Spill extends Bit
 	{
 		private final double floor;
+		/** The colour of the ring it leaves. */
+		int ripple = Paints.PURE_WHITE;
 
 		/** A drop spilling from a spot down to the next tier. */
 		Spill(HdField field, double x, double y, double z, double floor)
@@ -101,7 +103,7 @@ final class Waters
 			if (vz < 0 && z < floor)
 			{
 				dead = true;
-				Rings.Ring ring = new Rings.Ring(field, x, y, floor, 2, field.between(9, 16), Paints.PURE_WHITE, 0.65);
+				Rings.Ring ring = new Rings.Ring(field, x, y, floor, 2, field.between(9, 16), ripple, 0.65);
 				ring.life = 0.55;
 				field.add(ring);
 			}

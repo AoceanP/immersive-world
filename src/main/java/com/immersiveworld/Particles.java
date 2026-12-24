@@ -227,6 +227,9 @@ final class Particles
 		// Where it was made, across the ground; leapers are placed from here so they never stray.
 		final double startX;
 		final double startY;
+		// Whether something hid it when that was last checked, and how old it was then; see WorldOverlay.
+		boolean covered;
+		double checkedAt = -1;
 		// Which variant of its kind it is, such as a fish's species; 0 for most.
 		int variant;
 

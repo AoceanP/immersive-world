@@ -495,15 +495,40 @@ final class HdWorld implements Weather.Shower
 		for (int i = blown(Thing.SHIMMER, on.glints, tiles.size(), amount, step); i > 0; i--)
 		{
 			double[] tile = pick(tiles);
-			if (blows(tile[0], tile[1]))
+			double room = Ambience.roomIn(tile);
+			if (room > 0 && blows(tile[0], tile[1]))
 			{
-				Places.shimmer(field, tile[0] + within(), tile[1] + within());
+				Places.shimmer(field, tile[0] + field.near(room), tile[1] + field.near(room));
 			}
 		}
-		onTiles(Thing.GLINT, on.glints, tiles, amount, step,
+		onWater(Thing.GLINT, on.glints, tiles, 0, amount, step,
 			(where, x, y) -> Places.glint(where, x, y, Ambience.GLINT_HEIGHT));
-		onTiles(Thing.RIPPLE, on.glints, tiles, amount, step, Places::ripple);
-		onTiles(Thing.WATER_MIST, on.glints, tiles, amount, step, Places::waterMist);
+		onWater(Thing.RIPPLE, on.glints, tiles, Ambience.SHORE_ROOM, amount, step, Places::ripple);
+		onWater(Thing.WATER_MIST, on.glints, tiles, Ambience.SHORE_ROOM, amount, step, Places::waterMist);
+	}
+
+	/**
+	 * WHAT: Puts a thing on random water tiles, clear of the bank.
+	 * FUNCTION: As onTiles(), but it stays within the tile's room (Ambience.roomIn()), and tiles with no more room
+	 * than least are passed over.
+	 * WHY: Rings and mist spread, so they need open water all round. A glint only needs water under it.
+	 * PRE: As onTiles(); least is in local units.
+	 * POST: Things may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void onWater(Thing thing, boolean on, List<double[]> tiles, double least, double amount, double step,
+		Recipe recipe)
+	{
+		for (int i = due(thing, on, tiles.size(), amount, step); i > 0; i--)
+		{
+			double[] tile = pick(tiles);
+			double room = Ambience.roomIn(tile);
+			if (room > least)
+			{
+				recipe.add(field, tile[0] + field.near(room), tile[1] + field.near(room));
+			}
+		}
 	}
 
 	/**
@@ -519,7 +544,7 @@ final class HdWorld implements Weather.Shower
 	{
 		onTiles(Thing.FIREFLY, on.swampLife, tiles, amount, step, Places::firefly);
 		onTiles(Thing.SWAMP_MIST, on.swampLife, tiles, amount, step, Places::swampMist);
-		onTiles(Thing.SWAMP_BUBBLE, on.swampLife, tiles, amount, step, Places::swampBubble);
+		onWater(Thing.SWAMP_BUBBLE, on.swampLife, tiles, 0, amount, step, Places::swampBubble);
 	}
 
 	/**
@@ -713,7 +738,8 @@ final class HdWorld implements Weather.Shower
 		for (int i = due(Thing.SPRAY, on, fountains.size(), amount, step); i > 0; i--)
 		{
 			Scenery.Spot fountain = pick(fountains);
-			Places.spray(field, fountain.x, fountain.y, fountain.top, fountain.detail.wide * SPRAY_REACH);
+			Places.spray(field, fountain.x, fountain.y, fountain.top, fountain.detail.wide * SPRAY_REACH,
+				fountain.isBloody());
 		}
 		for (int i = due(Thing.SPILL_HIGH, on, fountains.size(), amount, step); i > 0; i--)
 		{
@@ -728,7 +754,7 @@ final class HdWorld implements Weather.Shower
 			Scenery.Spot fountain = pick(fountains);
 			double reach = fountain.detail.wide * GLINT_REACH;
 			Places.glint(field, fountain.x + field.near(reach), fountain.y + field.near(reach),
-				fountain.top * field.between(LOWEST_GLINT, HIGHEST_GLINT));
+				fountain.top * field.between(LOWEST_GLINT, HIGHEST_GLINT), fountain.isBloody());
 		}
 	}
 
@@ -746,7 +772,8 @@ final class HdWorld implements Weather.Shower
 		Detail detail = fountain.detail;
 		if (!detail.falls)
 		{
-			Places.spill(field, fountain.x, fountain.y, fountain.top, high ? detail.lip : detail.waist, high);
+			Places.spill(field, fountain.x, fountain.y, fountain.top, high ? detail.lip : detail.waist, high,
+				fountain.isBloody());
 		}
 	}
 
@@ -856,11 +883,12 @@ final class HdWorld implements Weather.Shower
 	 */
 	void rainMist(Weather weather, Ambience ambience, double x, double y, double dt, double amount)
 	{
-		boolean raining = Checks.notNull(weather, "weather").isRaining()
-			&& !Checks.notNull(ambience, "ambience").isSnowy();
+		Checks.notNull(ambience, "ambience");
+		boolean raining = Checks.notNull(weather, "weather").isRaining();
 		double reach = ambience.spawnArea();
 		field.setEdge(reach, false);
-		for (int i = due(Thing.RAIN_MIST, raining, area, amount * weather.wetness(), stepOf(dt)); i > 0; i--)
+		for (int i = due(Thing.RAIN_MIST, raining, area, amount * weather.wetness() * weather.getDensity(),
+			stepOf(dt)); i > 0; i--)
 		{
 			double spotX = x + field.near(reach);
 			double spotY = y + field.near(reach);
@@ -874,7 +902,7 @@ final class HdWorld implements Weather.Shower
 
 	/**
 	 * WHAT: How many more drops the weather may add.
-	 * FUNCTION: The weather's share of the limit, less what's alive.
+	 * FUNCTION: That share of the limit, less what's alive.
 	 * WHY: The same share as in the original look.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -882,9 +910,9 @@ final class HdWorld implements Weather.Shower
 	 * THROWS: Nothing.
 	 */
 	@Override
-	public long room()
+	public long room(double share)
 	{
-		return field.roomIn(Weather.WEATHER_SHARE);
+		return field.roomIn(share);
 	}
 
 	/**
@@ -931,6 +959,23 @@ final class HdWorld implements Weather.Shower
 	{
 		field.setEdge(edge, true);
 		Places.rain(field, landX, landY, z, fall, push, Weather.RAIN_COLOUR, pool);
+		field.setEdge(0, false);
+	}
+
+	/**
+	 * WHAT: One snowflake of a snowstorm.
+	 * FUNCTION: Asks Places for a flake that comes down near the spot and fades out towards edge, as snowfall does.
+	 * WHY: Weather decides where it snows; this shows the flake.
+	 * PRE: Local units; edge is above 0.
+	 * POST: The flake is falling, if there's room.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	@Override
+	public void snow(double x, double y, double edge)
+	{
+		field.setEdge(edge, false);
+		Places.snow(field, x, y);
 		field.setEdge(0, false);
 	}
 

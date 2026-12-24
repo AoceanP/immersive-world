@@ -187,7 +187,7 @@ public class WeatherTest
 	/**
 	 * WHAT: Rain lands in a circle around you, never on a roofed tile, and not over snowy ground.
 	 * FUNCTION: Runs rain in the open and checks every landed drop lies within reach; then under roofs everywhere,
-	 * then over snow.
+	 * then over snow, where only flakes may fall.
 	 * WHY: Rain indoors would look broken, and a square of rain would show its corners.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -220,9 +220,10 @@ public class WeatherTest
 		weather.setShelter(0, 0, new boolean[0][0]);
 		Ambience snowy = new Ambience();
 		snowy.set(1, 0, 0, new ArrayList<>(), new ArrayList<>());
-		Particles none = new Particles(DICE_SEED);
-		run(weather, none, snowy, RAIN_WATCH_SECONDS);
-		assertTrue(none.getLive().isEmpty());
+		Particles white = new Particles(DICE_SEED);
+		run(weather, white, snowy, RAIN_WATCH_SECONDS);
+		assertFalse(white.getLive().isEmpty());
+		assertTrue(white.getLive().stream().allMatch(p -> p.kind == Particles.Kind.FLAKE));
 	}
 
 	/**

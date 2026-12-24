@@ -523,6 +523,10 @@ class WorldOverlay extends Overlay
 	private static final double RAIN_STREAK_SECONDS = 0.045;
 	private static final float RAIN_LINE = 1.2f;
 	private static final double RAIN_ALPHA = 0.5;
+	/** How strong the two halves of a raindrop's streak are, and how long a drop's cover is trusted, in seconds. */
+	private static final double RAIN_TAIL_SHARE = 0.32;
+	private static final double RAIN_HEAD_SHARE = 0.8;
+	private static final double COVER_SECONDS = 0.05;
 	/** A streak shorter than this many pixels is too short to shade along. */
 	private static final double RAIN_MIN_PIXELS = 0.5;
 	/** A raindrop's splash ring is this part of a drip's. */
@@ -555,6 +559,7 @@ class WorldOverlay extends Overlay
 	private final Scenery scenery;
 	private final Caves caves;
 	private final Weather weather;
+	private final SnowPiles snowPiles;
 	/** Says when you're somewhere PvP is possible, where the sky tint is capped. */
 	private final PvpGuard pvpGuard;
 	private final Particles particles = new Particles(PARTICLE_SEED);
@@ -600,7 +605,7 @@ class WorldOverlay extends Overlay
 	 */
 	@Inject
 	WorldOverlay(Client client, ImmersiveWorldConfig config, Footsteps footsteps, Ambience ambience,
-		Scenery scenery, Caves caves, Weather weather, PvpGuard pvpGuard)
+		Scenery scenery, Caves caves, Weather weather, SnowPiles snowPiles, PvpGuard pvpGuard)
 	{
 		this.client = client;
 		this.config = config;
@@ -609,6 +614,7 @@ class WorldOverlay extends Overlay
 		this.scenery = scenery;
 		this.caves = caves;
 		this.weather = weather;
+		this.snowPiles = snowPiles;
 		this.pvpGuard = pvpGuard;
 		this.occlusion = new Occlusion(client);
 		this.hdWorld = new HdWorld(new GameEye(client, occlusion), this::paintFish);
@@ -720,7 +726,10 @@ class WorldOverlay extends Overlay
 		{
 			sightBox.setBounds(-SIGHT_MARGIN, -SIGHT_MARGIN, client.getCanvasWidth() + 2 * SIGHT_MARGIN,
 				client.getCanvasHeight() + 2 * SIGHT_MARGIN);
-			if (weather.isRaining() && !ambience.isSnowy())
+			weather.setDensity(Math.max(ImmersiveWorldConfig.MIN_WEATHER,
+				Math.min(ImmersiveWorldConfig.MAX_WEATHER, config.weatherDensity())) / FULL_PERCENT);
+			snowPiles.tread(here.getX(), here.getY());
+			if (weather.isRaining())
 			{
 				double edge = viewReach(here.getX(), here.getY());
 				rainReach = edge >= rainReach ? edge : rainReach + (edge - rainReach) * Math.min(1, dt * REACH_EASE);
@@ -757,10 +766,11 @@ class WorldOverlay extends Overlay
 		{
 			return null;
 		}
-		int reach = weather.isRaining() && !ambience.isSnowy()
+		int reach = weather.isRaining()
 			? Math.max(scenery.radius(), (int) Math.ceil(weather.reach(ambience) / Ground.TILE_SIZE))
 			: Math.max(scenery.radius(), weather.showing() ? Weather.PUDDLE_TILES + 1 : 0);
-		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), reach));
+		guardedDraw(g, () -> occlusion.collect(view, plane, here.getSceneX(), here.getSceneY(), reach,
+			scenery.radius()));
 		double yaw = cameraAngle(client.getCameraYaw());
 		yawCos = Math.cos(yaw);
 		yawSin = Math.sin(yaw);
@@ -1094,6 +1104,28 @@ class WorldOverlay extends Overlay
 	}
 
 	/**
+	 * WHAT: Whether something stands in front of a particle.
+	 * FUNCTION: Asks Occlusion. For a raindrop still falling, the answer is kept for COVER_SECONDS.
+	 * WHY: Checking hundreds of drops against every wall each frame was most of the cost of rain, and a drop hardly
+	 * moves between two frames.
+	 * PRE: Client thread, while rendering, after Occlusion.collect() this frame; at is where p is on screen.
+	 * POST: A raindrop remembers the answer.
+	 * RETURN: true when it's hidden
+	 * THROWS: Nothing.
+	 */
+	private boolean isCovered(Particles.Particle p, Point at)
+	{
+		boolean falling = (p.kind == Particles.Kind.RAIN || p.kind == Particles.Kind.POOL_RAIN) && p.z > 0;
+		if (falling && p.checkedAt >= 0 && p.age - p.checkedAt < COVER_SECONDS)
+		{
+			return p.covered;
+		}
+		p.covered = occlusion.hides(p.x, p.y, p.z, at.getX(), at.getY());
+		p.checkedAt = p.age;
+		return p.covered;
+	}
+
+	/**
 	 * WHAT: Draws one particle in the style of its kind.
 	 * FUNCTION: Projects it, works out its fade and (from MEDIUM quality up) its colour for its age, draws HIGH
 	 * quality's shadow and spark trail, then (kinds sizedInPixels() grown or shrunk by lensScale(), and weather faded
@@ -1130,7 +1162,7 @@ class WorldOverlay extends Overlay
 	private void drawParticle(Graphics2D g, Particles.Particle p)
 	{
 		Point at = project(p.x, p.y, p.z);
-		if (at == null || occlusion.hides(p.x, p.y, p.z, at.getX(), at.getY()))
+		if (at == null || isCovered(p, at))
 		{
 			return;
 		}
@@ -1576,10 +1608,14 @@ class WorldOverlay extends Overlay
 			{
 				return;
 			}
-			g.setStroke(new BasicStroke(RAIN_LINE * p.size, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-			g.setPaint(new GradientPaint((float) tail.getX(), (float) tail.getY(), colour(p.rgb, 0), (float) x,
-				(float) y, colour(p.rgb, RAIN_ALPHA * alpha)));
-			g.draw(new Line2D.Double(tail.getX(), tail.getY(), x, y));
+			// Two plain lines, faint then full: they look like one that fades, at a third of the cost.
+			double middleX = (x + tail.getX()) / 2;
+			double middleY = (y + tail.getY()) / 2;
+			g.setStroke(new BasicStroke(RAIN_LINE * p.size, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+			g.setColor(colour(p.rgb, RAIN_ALPHA * alpha * RAIN_TAIL_SHARE));
+			g.draw(new Line2D.Double(tail.getX(), tail.getY(), middleX, middleY));
+			g.setColor(colour(p.rgb, RAIN_ALPHA * alpha * RAIN_HEAD_SHARE));
+			g.draw(new Line2D.Double(middleX, middleY, x, y));
 			return;
 		}
 		boolean pool = p.kind == Particles.Kind.POOL_RAIN;
@@ -1626,7 +1662,7 @@ class WorldOverlay extends Overlay
 	 */
 	private void drawVeil(Graphics2D g)
 	{
-		if (!config.skyTint() || !weather.isRaining() || ambience.isSnowy())
+		if (!config.skyTint() || !weather.isRaining())
 		{
 			return;
 		}

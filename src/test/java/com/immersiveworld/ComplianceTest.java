@@ -270,6 +270,8 @@ public class ComplianceTest
 			assertTrue(overlay + " removed", body.contains("overlayManager.remove(" + overlay + ")"));
 		}
 		assertTrue("Everything cleared", body.contains("resetAll(false)"));
+		assertTrue("Snow piles cleared on the client thread",
+			body.contains("clientThread.invokeLater(() -> safely(\"shutDown\", snowPiles::clear))"));
 		int reset = plugin.indexOf("private void resetAll(");
 		String clears = plugin.substring(reset, plugin.indexOf("private static void safely(", reset));
 		String[] calls =

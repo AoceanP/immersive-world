@@ -542,9 +542,9 @@ public class HdFieldTest
 		recipes.add(() -> Places.fireSmoke(field, SPOT, SPOT, 195, 0.6, 1));
 		recipes.add(() -> Places.fireSpark(field, SPOT, SPOT, 195, 0.6, 1));
 		recipes.add(() -> Places.fireHaze(field, SPOT, SPOT, 195, 0.6, 1));
-		recipes.add(() -> Places.spray(field, SPOT, SPOT, 350, 80));
-		recipes.add(() -> Places.spill(field, SPOT, SPOT, 350, 30, true));
-		recipes.add(() -> Places.spill(field, SPOT, SPOT, 350, 90, false));
+		recipes.add(() -> Places.spray(field, SPOT, SPOT, 350, 80, true));
+		recipes.add(() -> Places.spill(field, SPOT, SPOT, 350, 30, true, true));
+		recipes.add(() -> Places.spill(field, SPOT, SPOT, 350, 90, false, false));
 		recipes.add(() -> Places.fungusGlow(field, SPOT, SPOT, 80));
 		recipes.add(() -> Places.bats(field, SPOT, SPOT, 1));
 		recipes.add(() -> Places.leap(field, SPOT, SPOT, 1, 6, (pen, size, age, phase, alpha) -> pen.fillRect(0, 0, 4,

@@ -39,6 +39,7 @@ import java.awt.RadialGradientPaint;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 
@@ -122,8 +123,18 @@ public final class HdCanvas
 	/** Finds where a thing shows on screen. Returns false when it's hidden, too far or behind the camera. */
 	boolean sees(Bit bit)
 	{
-		return strengthOf(bit) > 0 && eye.see(bit.x, bit.y, bit.z, bit.seen)
-			&& !eye.hides(bit.x, bit.y, bit.z, bit.seen);
+		return strengthOf(bit) > 0 && eye.see(bit.x, bit.y, bit.z, bit.seen) && !isCovered(bit);
+	}
+
+	/** Whether something stands in front of a thing. Raindrops keep the answer a moment, as there are so many. */
+	private boolean isCovered(Bit bit)
+	{
+		if (bit.checkEvery <= 0 || bit.checkedAt < 0 || bit.age - bit.checkedAt >= bit.checkEvery)
+		{
+			bit.covered = eye.hides(bit.x, bit.y, bit.z, bit.seen);
+			bit.checkedAt = bit.age;
+		}
+		return bit.covered;
 	}
 
 	/** Draws a thing where sees() found it. */
@@ -285,6 +296,18 @@ public final class HdCanvas
 	void streak(double tailX, double tailY, double headX, double headY, double line, int rgb, double alpha)
 	{
 		base.streak(pen, tailX, tailY, headX, headY, (float) line, rgb, alpha * strength);
+	}
+
+	/** A cheap streak() for rain: two plain lines, faint then strong, look like one that fades. */
+	void dash(double tailX, double tailY, double headX, double headY, double line, int rgb, double alpha)
+	{
+		double middleX = (tailX + headX) / 2;
+		double middleY = (tailY + headY) / 2;
+		pen.setStroke(new BasicStroke((float) line, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+		pen.setColor(Colours.colour(rgb, alpha * strength * 0.32));
+		pen.draw(new Line2D.Double(tailX, tailY, middleX, middleY));
+		pen.setColor(Colours.colour(rgb, alpha * strength * 0.8));
+		pen.draw(new Line2D.Double(middleX, middleY, headX, headY));
 	}
 
 	/** A short trail behind something fast, the way it came; with a faint wide one around it on High. */

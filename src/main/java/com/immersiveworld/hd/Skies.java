@@ -305,7 +305,8 @@ final class Skies
 	/** A raindrop: far ones are thin and faint, near ones thick and long. Some land with a little crown. */
 	static final class Rain extends Bit
 	{
-		private static final double CROWN_SHARE = 0.45;
+		private static final double CROWN_SHARE = 0.3;
+		private static final double CHECK_SECONDS = 0.05;
 		private final Seen tail = new Seen();
 		private final double tailSeconds;
 		private final boolean pool;
@@ -321,6 +322,7 @@ final class Skies
 			tailSeconds = 0.03 + depth * 0.035;
 			size = 0.55 + depth * 0.9;
 			alpha = 0.2 + depth * 0.4;
+			checkEvery = CHECK_SECONDS;
 		}
 
 		/** Ends in rings on water, or in a splash on hard ground. */
@@ -344,7 +346,7 @@ final class Skies
 		{
 			if (canvas.find(x - vx * tailSeconds, y - vy * tailSeconds, z - vz * tailSeconds, tail))
 			{
-				canvas.streak(tail.x, tail.y, at.x, at.y, size * at.scale, rgb, alpha);
+				canvas.dash(tail.x, tail.y, at.x, at.y, size * at.scale, rgb, alpha);
 			}
 		}
 	}

@@ -95,6 +95,8 @@ class Weather
 	static final double WIND_TURN = 0.03;
 	/** The share of the particle limit the weather may fill, so the rest of the world keeps room. */
 	static final double WEATHER_SHARE = 0.55;
+	/** Even at the highest Weather density, it never fills more than this. */
+	static final double MOST_SHARE = 0.9;
 	/** Rain falls thick and fast, so it may add this many times Ambience.perFrame() in one frame. */
 	static final int PER_FRAME_BOOST = 4;
 	/**
@@ -117,6 +119,18 @@ class Weather
 	static final float DROP_BIG = 1.3f;
 	/** Raindrop colour: a pale blue grey. */
 	static final int RAIN_COLOUR = 0xC9D6E3;
+
+	// Snow, which falls instead of rain in the cold.
+	/** Flakes a second in the heaviest snow, on top of the everyday snowfall. */
+	static final double STORM_FLAKES = 40;
+	/** Snow may add this many times Ambience.perFrame() in one frame. */
+	static final int STORM_BOOST = 2;
+	/** The ground stops being wet this quickly in the cold, in seconds. */
+	static final double FREEZE_SECONDS = 8;
+	/** Piles of snow take this many seconds of heavy snow to grow. */
+	static final double DRIFT_SECONDS = 240;
+	/** After the snow stops, they take this many seconds to sink back. */
+	static final double SETTLE_SECONDS = 1200;
 
 	// Gust sheets: bands of heavier rain that sweep downwind.
 	/** The sheets are this far apart, in local units, move at this many radians a second and are this much heavier. */
@@ -148,6 +162,8 @@ class Weather
 	static final int PUDDLE_SALT = 400;
 	static final int PUDDLE_SHAPE_SALT = 500;
 	static final int PUDDLE_TURN_SALT = 600;
+	/** Puddles only lie on tiles whose corners are within this many local units of each other. */
+	static final int PUDDLE_SLOPE = 16;
 	/** Half a tile, in tiles: a tile's middle. */
 	static final double HALF_TILE = 0.5;
 	/** A full puddle's long radius, in local units, from PUDDLE_SMALL to PUDDLE_BIG; it's PUDDLE_WIDTH as wide. */
@@ -320,14 +336,14 @@ class Weather
 	{
 		/**
 		 * WHAT: How many more drops fit.
-		 * FUNCTION: The limit, less what's already alive.
+		 * FUNCTION: This share of the limit, less what's already alive.
 		 * WHY: Rain must never crowd everything else out.
-		 * PRE: None.
+		 * PRE: share is 0 to 1.
 		 * POST: Nothing changes.
 		 * RETURN: how many, 0 or less when it's full
 		 * THROWS: Nothing.
 		 */
-		long room();
+		long room(double share);
 
 		/**
 		 * WHAT: The way the wind blows.
@@ -362,6 +378,17 @@ class Weather
 		 * THROWS: Nothing.
 		 */
 		void rain(double landX, double landY, double z, double fall, double push, boolean pool, double edge);
+
+		/**
+		 * WHAT: Takes a snowflake.
+		 * FUNCTION: Starts it high above (x, y) to drift down; edge is how far from you the snow reaches.
+		 * WHY: The HD look has flakes of its own.
+		 * PRE: Local units; edge is above 0.
+		 * POST: The flake is falling, if there's room.
+		 * RETURN: Nothing.
+		 * THROWS: Nothing.
+		 */
+		void snow(double x, double y, double edge);
 	}
 
 	/**
@@ -399,9 +426,20 @@ class Weather
 	private double wind;
 	/** Part-drops and part-drips carried from frame to frame. */
 	private double rainDue;
+	private double snowDue;
 	private double eaveDue;
 	/** How wet the ground is, 0 to 1: it soaks while it rains and dries slowly after. */
 	private double wet;
+	/** How deep the snow lies in its piles, 0 to 1: it grows while it snows and sinks slowly after. */
+	private double drifts;
+	/** Whether it's cold here, so what falls is snow. */
+	private boolean cold;
+	/** Whether it was cold before the last clear(), so the piles may be ones you've already seen. */
+	private boolean wasCold;
+	/** Whether the sky has just been set after a teleport, before the first frame. */
+	private boolean arrived;
+	/** How thick the weather is, 1 being normal, from setDensity(). */
+	private double density = 1;
 	/** How far the rain reaches this frame, in local units, from setReach(); 0 or less means the normal reach. */
 	private double reach;
 	// The roofed tiles near you, by scene tile from (shelterX, shelterY).
@@ -442,6 +480,49 @@ class Weather
 	}
 
 	/**
+	 * WHAT: Sets how thick the weather is.
+	 * FUNCTION: Stores it; frame() makes this many times the drops and flakes, and gives them as much more or less of
+	 * the particle limit.
+	 * WHY: The Weather density setting. Rain is the heaviest thing here to draw, so less of it helps a slow computer.
+	 * PRE: Client thread.
+	 * POST: The next frame() uses it.
+	 * RETURN: Nothing.
+	 * THROWS: IllegalArgumentException if thick isn't a number above 0.
+	 */
+	void setDensity(double thick)
+	{
+		density = Checks.above(thick, 0, "thick");
+	}
+
+	/**
+	 * WHAT: How thick the weather is.
+	 * FUNCTION: What setDensity() stored; 1 is normal.
+	 * WHY: The haze under the rain follows it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the density
+	 * THROWS: Nothing.
+	 */
+	double getDensity()
+	{
+		return density;
+	}
+
+	/**
+	 * WHAT: How deep the snow lies in its piles.
+	 * FUNCTION: 0 for the little that always lies there to 1 after a long, heavy snowfall.
+	 * WHY: SnowPiles sizes its piles by it.
+	 * PRE: None.
+	 * POST: Nothing changes.
+	 * RETURN: the depth, 0 to 1
+	 * THROWS: Nothing.
+	 */
+	double getDrifts()
+	{
+		return drifts;
+	}
+
+	/**
 	 * WHAT: How far the rain reaches now, in local units.
 	 * FUNCTION: The bigger of the normal reach (Ambience.spawnArea() times RAIN_REACH) and the reach set by
 	 * setReach().
@@ -458,7 +539,7 @@ class Weather
 
 	/**
 	 * WHAT: Whether rain is falling now.
-	 * FUNCTION: True when the sky showing has rain and some strength.
+	 * FUNCTION: True when the sky showing has rain and some strength, and it isn't falling as snow.
 	 * WHY: The occluders only stretch out to the rain's reach while it's falling.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -467,11 +548,11 @@ class Weather
 	 */
 	boolean isRaining()
 	{
-		return strength > 0 && current.rain > 0;
+		return strength > 0 && current.rain > 0 && !cold;
 	}
 
 	/**
-	 * WHAT: Forgets the sky, timers, wetness, reach, shelter, pools and puddles.
+	 * WHAT: Forgets the sky, timers, wetness, reach, shelter, pools and puddles, but not how deep the snow lies.
 	 * FUNCTION: Back to a clear sky, and the next plan() starts its sky at full strength.
 	 * WHY: After a teleport or logging in you arrive in the weather, rather than watching it roll in.
 	 * PRE: Client thread.
@@ -486,8 +567,12 @@ class Weather
 		strength = 0;
 		snap = true;
 		rainDue = 0;
+		snowDue = 0;
 		eaveDue = 0;
 		wet = 0;
+		wasCold |= cold;
+		cold = false;
+		arrived = false;
 		reach = 0;
 		setShelter(0, 0, new boolean[0][0]);
 		setPools(new boolean[0][0], new ArrayList<>());
@@ -626,6 +711,7 @@ class Weather
 			current = target;
 			strength = target == Sky.CLEAR ? 0 : 1;
 			wet = soakOf(target);
+			arrived = true;
 			snap = false;
 		}
 	}
@@ -635,7 +721,7 @@ class Weather
 	 * FUNCTION: Reads the roof flag of every scene tile within across (local units) of yours, plus one, through
 	 * Occlusion.underRoof(); setShelter() finds the roof edges from them. Marks the water tiles given and, while
 	 * the ground is wet or it's raining, finds puddles within PUDDLE_TILES (or the map, if smaller) by puddleAt() on
-	 * open ground.
+	 * open ground that's close to flat. Water tiles with a bank across them don't count as water.
 	 * WHY: Rain never falls indoors, rings on water, and gathers in the same puddles for everyone.
 	 * PRE: Client thread; none of the arguments are null. water holds tile centres in local units.
 	 * POST: The shelter, pool, puddle and roof edge maps are replaced.
@@ -663,7 +749,8 @@ class Weather
 		{
 			int tileX = (int) Math.floor(tile[0] / Ground.TILE_SIZE) - shelterX;
 			int tileY = (int) Math.floor(tile[1] / Ground.TILE_SIZE) - shelterY;
-			if (tileX >= 0 && tileX < wetTiles.length && tileY >= 0 && tileY < wetTiles[tileX].length)
+			if (Ambience.roomIn(tile) > 0 && tileX >= 0 && tileX < wetTiles.length && tileY >= 0
+				&& tileY < wetTiles[tileX].length)
 			{
 				wetTiles[tileX][tileY] = true;
 			}
@@ -678,7 +765,9 @@ class Weather
 				{
 					int x = sceneX + dx;
 					int y = sceneY + dy;
-					double[] puddle = roofed[dx + radius][dy + radius] ? null
+					boolean dry = roofed[dx + radius][dy + radius]
+						|| !Ground.isFlat(view.getTileHeights(), plane, x, y, PUDDLE_SLOPE);
+					double[] puddle = dry ? null
 						: puddleAt(view.getBaseX() + x, view.getBaseY() + y, ground.kindAt(view, x, y));
 					if (puddle != null)
 					{
@@ -890,17 +979,17 @@ class Weather
 	 * 1. Ages the clock, turns the wind and fades: a sky that isn't the target weakens over FADE_SECONDS and, at 0,
 	 *    becomes it; the target then strengthens to full (CLEAR stays at 0).
 	 * 2. While the weather's share of the limit has room, adds this frame's rain at its rate times strength, gusts
-	 *    (GUST_DEPTH times two slow waves, so rain comes in uneven waves), Ambience.area() and the Particle density.
+	 *    (GUST_DEPTH times two slow waves, so rain comes in uneven waves), Ambience.area() and both densities.
 	 *    The rate and the per-frame cap grow with the square of reach() over the normal reach, so a wider reach is as
 	 *    thick until the weather's share of the limit is full; no frame adds more than the room left in it. Each drop
 	 *    picks a spot evenly in the circle of reach(), kept with a chance falling from 1 at RIM_FROM of the way out to
 	 *    0 at the rim, and only when sight sees it and it isn't on a roofed tile. It starts RAIN_LOW to RAIN_HIGH up
 	 *    and upwind, falls at the sky's speed, and lives SPLASH_SECONDS past landing for its splash; one landing in
 	 *    water or a puddle (inPool()) is POOL_RAIN, which rings for POOL_SECONDS. sheet() thins it between gust
-	 *    sheets that sweep downwind, and each drop gets a size from DROP_SMALL to DROP_BIG. Snowy ground gets none;
-	 *    Ambience's snowfall covers it.
-	 * 3. Soaks or dries the ground towards soakOf() the sky (none over snow), and drips from the roof edges near you
-	 *    as wet as it is, so roofs keep dripping a while after the rain stops.
+	 *    sheets that sweep downwind, and each drop gets a size from DROP_SMALL to DROP_BIG. In the cold
+	 *    (Ambience.isCold()) snow() falls instead.
+	 * 3. Soaks or dries the ground towards soakOf() the sky, and drips from the roof edges near you as wet as it is, so
+	 *    roofs keep dripping a while after the rain stops. In the cold the ground dries at once and the piles grow.
 	 * WHY: Called every frame, so the weather is smooth at any frame rate, and a circle of rain that thins out has
 	 * no edge to see.
 	 * PRE: Client thread. dt is seconds; amount is the Particle density.
@@ -945,16 +1034,25 @@ class Weather
 		{
 			strength = current == Sky.CLEAR ? 0 : Math.min(1, strength + step / FADE_SECONDS);
 		}
-		double soak = ambience.isSnowy() ? 0 : soakOf(current) * strength;
-		wet = wet < soak ? Math.min(soak, wet + step / SOAK_SECONDS) : Math.max(soak, wet - step / DRY_SECONDS);
-		long room = shower == null ? Math.round(particles.getLimit() * WEATHER_SHARE) - particles.getLive().size()
-			: shower.room();
+		cold = ambience.isCold();
+		settle(step);
+		double share = Math.min(MOST_SHARE, WEATHER_SHARE * density);
+		long room = shower == null ? Math.round(particles.getLimit() * share) - particles.getLive().size()
+			: shower.room(share);
 		room -= drip(particles, shower, sight, x, y, ambience.spawnArea(), step * amount, room);
-		if (strength <= 0 || current.rain <= 0 || ambience.isSnowy() || room <= 0)
+		if (strength <= 0 || current.rain <= 0 || room <= 0)
 		{
 			rainDue = 0;
+			snowDue = 0;
 			return;
 		}
+		if (cold)
+		{
+			rainDue = 0;
+			snow(particles, shower, ambience, sight, x, y, step * amount, room);
+			return;
+		}
+		snowDue = 0;
 		double gust = 1 + GUST_DEPTH * Math.sin(clock * GUST_SPEED) * Math.sin(clock * GUST_SPEED_TWO);
 		double speed = current.wind * strength * gust;
 		double windX = Math.cos(wind) * speed;
@@ -964,8 +1062,9 @@ class Weather
 		double wider = (far / normal) * (far / normal);
 		// Sheets keep (1 - depth) / (1 + depth) to all of the drops, so this many more are tried to keep the rate.
 		double sheets = 1 + SHEET_DEPTH;
-		rainDue += current.rain * gust * ambience.area() * wider * amount * step * strength * sheets;
-		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * PER_FRAME_BOOST * wider * sheets));
+		rainDue += current.rain * gust * ambience.area() * wider * amount * density * step * strength * sheets;
+		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * PER_FRAME_BOOST * wider * sheets
+			* Math.max(1, density)));
 		for (int i = 0; rainDue >= 1 && i < most; i++, rainDue--)
 		{
 			double angle = particles.between(0, Particles.FULL_CIRCLE);
@@ -989,6 +1088,82 @@ class Weather
 					landY - windY * time, z, windX, windY, -fall, time + (pool ? POOL_SECONDS : SPLASH_SECONDS),
 					(float) particles.between(DROP_SMALL, DROP_BIG), RAIN_COLOUR);
 			}
+		}
+	}
+
+	/**
+	 * WHAT: Moves on how wet the ground is and how deep the snow lies.
+	 * FUNCTION: In the cold the ground dries over FREEZE_SECONDS (at once on arriving), and the piles grow over
+	 * DRIFT_SECONDS while snow falls. Otherwise the ground soaks over SOAK_SECONDS or dries over DRY_SECONDS towards
+	 * the sky's soakOf(). Piles sink back over SETTLE_SECONDS whenever they aren't growing. Arriving somewhere cold
+	 * from anywhere warm, they're as deep as the snow falling now.
+	 * WHY: Snow doesn't leave puddles, and it stays a good while after it stops falling. The map loads again every few
+	 * dozen tiles you walk, so the depth has to last through a clear().
+	 * PRE: step is seconds, 0 or more.
+	 * POST: The wetness and the depth are up to date.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void settle(double step)
+	{
+		double falling = soakOf(current) * strength;
+		if (arrived)
+		{
+			drifts = cold && !wasCold ? falling : drifts;
+			wasCold = false;
+		}
+		boolean growing = cold && drifts < falling;
+		drifts = growing ? Math.min(falling, drifts + step / DRIFT_SECONDS)
+			: Math.max(0, drifts - step / SETTLE_SECONDS);
+		if (cold)
+		{
+			wet = arrived ? 0 : Math.max(0, wet - step / FREEZE_SECONDS);
+		}
+		else
+		{
+			wet = wet < falling ? Math.min(falling, wet + step / SOAK_SECONDS)
+				: Math.max(falling, wet - step / DRY_SECONDS);
+		}
+		arrived = false;
+	}
+
+	/**
+	 * WHAT: Adds this frame's snow, for weather in the cold.
+	 * FUNCTION: Makes STORM_FLAKES a second in the heaviest snow, times the sky's strength, the gusts,
+	 * Ambience.area(), the density and scale. Each comes down somewhere within Ambience.spawnArea() that's open to the
+	 * sky and that sight sees, as a FLAKE like the everyday snowfall's, or to the shower.
+	 * WHY: The north got rain on its snow. Now a wet front there is a snowstorm.
+	 * PRE: As frame(); scale is seconds times the Particle density; room is above 0.
+	 * POST: Flakes may be added.
+	 * RETURN: Nothing.
+	 * THROWS: Nothing.
+	 */
+	private void snow(Particles particles, Shower shower, Ambience ambience, Sight sight, double x, double y,
+		double scale, long room)
+	{
+		double gust = 1 + GUST_DEPTH * Math.sin(clock * GUST_SPEED) * Math.sin(clock * GUST_SPEED_TWO);
+		double near = ambience.spawnArea();
+		snowDue += STORM_FLAKES * soakOf(current) * strength * gust * ambience.area() * density * scale;
+		long most = Math.min(room, (long) Math.ceil(ambience.perFrame() * STORM_BOOST * Math.max(1, density)));
+		for (int i = 0; snowDue >= 1 && i < most; i++, snowDue--)
+		{
+			double landX = x + particles.between(-near, near);
+			double landY = y + particles.between(-near, near);
+			if (sheltered(landX, landY) || !sight.sees(landX, landY))
+			{
+				continue;
+			}
+			if (shower != null)
+			{
+				shower.snow(landX, landY, near);
+				continue;
+			}
+			double z = particles.between(Ambience.FLAKE_LOW, Ambience.FLAKE_HIGH);
+			double fall = particles.between(Ambience.FLAKE_FALL_SLOW, Ambience.FLAKE_FALL_FAST);
+			particles.drift(Particles.Kind.FLAKE, landX, landY, z,
+				particles.between(-Ambience.FLAKE_DRIFT, Ambience.FLAKE_DRIFT),
+				particles.between(-Ambience.FLAKE_DRIFT, Ambience.FLAKE_DRIFT), -fall,
+				z / fall + Ambience.FLAKE_SPARE_SECONDS, Ambience.FLAKE_SIZE, Ambience.FLAKE_COLOUR);
 		}
 	}
 

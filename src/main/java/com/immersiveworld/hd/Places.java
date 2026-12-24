@@ -68,6 +68,11 @@ public final class Places
 	};
 	private static final int GHOST_GREEN = 0x9FF5D8;
 	private static final int GHOST_BLUE = 0xC4D4FF;
+	/** The mist, drops, rings and glints of a fountain that runs with blood. */
+	private static final int BLOOD_MIST = 0xB0302A;
+	private static final int BLOOD_DROP = 0x9E1414;
+	private static final int BLOOD_RING = 0xC23A32;
+	private static final int BLOOD_GLINT = 0xFFC4BC;
 	private static final int BREATH_PUFFS = 8;
 	private static final Ramp FIRE_SMOKE = new Ramp(0xB0764A).then(0.16, 0x7A716A).then(1, 0xA8A5A0);
 
@@ -228,10 +233,16 @@ public final class Places
 		field.add(new Waters.Shimmer(field, x, y));
 	}
 
-	/** A glint, on water or wherever z is. */
+	/** A glint on water. */
 	public static void glint(HdField field, double x, double y, double z)
 	{
-		field.add(new Fires.Glint(field, x, y, z, field.between(4, 8), 0xF4FBFF));
+		glint(field, x, y, z, false);
+	}
+
+	/** A glint wherever z is; a fountain of blood shines pink. */
+	public static void glint(HdField field, double x, double y, double z, boolean blood)
+	{
+		field.add(new Fires.Glint(field, x, y, z, field.between(4, 8), blood ? BLOOD_GLINT : 0xF4FBFF));
 	}
 
 	/** A slow ripple crossing still water. */
@@ -428,10 +439,11 @@ public final class Places
 	}
 
 	/** Fine mist around a fountain or waterfall. */
-	public static void spray(HdField field, double x, double y, double top, double wide)
+	public static void spray(HdField field, double x, double y, double top, double wide,
+		boolean blood)
 	{
 		Fires.Smoke mist = new Fires.Smoke(field, x + field.near(wide), y + field.near(wide),
-			top * field.between(0.07, 0.31), 14, field.between(38, 58), 0xE8F4FF, 0.27);
+			top * field.between(0.07, 0.31), 14, field.between(38, 58), blood ? BLOOD_MIST : 0xE8F4FF, 0.27);
 		mist.going(field.near(5), field.near(5), field.between(2, 9));
 		mist.push = 13 * field.getWind().gust(x, y);
 		mist.life = field.between(2.2, 3.4);
@@ -442,12 +454,18 @@ public final class Places
 	}
 
 	/** Water falling from a rim this far out: a fountain's top tier into the one below, or from there to its basin. */
-	public static void spill(HdField field, double x, double y, double top, double from, boolean high)
+	public static void spill(HdField field, double x, double y, double top, double from, boolean high,
+		boolean blood)
 	{
 		double out = field.turn();
 		double speed = high ? field.between(5, 34) : field.between(10, 52);
 		Waters.Spill drop = new Waters.Spill(field, x + Math.cos(out) * from, y + Math.sin(out) * from,
 			top * (high ? 0.92 : 0.54), top * (high ? 0.505 : 0.176));
+		if (blood)
+		{
+			drop.rgb = BLOOD_DROP;
+			drop.ripple = BLOOD_RING;
+		}
 		drop.thrown(out, speed, field.between(15, 60));
 		field.add(drop);
 	}

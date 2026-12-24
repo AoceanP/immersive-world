@@ -40,6 +40,7 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.CommandExecuted;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
@@ -104,6 +105,12 @@ public class ImmersiveWorldPlugin extends Plugin
 	private Caves caves;
 	@Inject
 	private Weather weather;
+	@Inject
+	private SnowPiles snowPiles;
+	@Inject
+	private PvpGuard pvpGuard;
+	@Inject
+	private ClientThread clientThread;
 
 	/** Each floor mix already logged, so walking back and forth doesn't repeat it. */
 	private final Set<String> seen = new HashSet<>();
@@ -143,7 +150,8 @@ public class ImmersiveWorldPlugin extends Plugin
 
 	/**
 	 * WHAT: Turns the plugin off.
-	 * FUNCTION: Removes the three overlays and clears every effect and cache.
+	 * FUNCTION: Removes the three overlays and clears every effect and cache. The snow piles go on the client thread,
+	 * as they're part of the game's scene.
 	 * WHY: RuneLite calls it when the plugin stops; nothing should be left drawing or held.
 	 * PRE: None.
 	 * POST: Nothing draws.
@@ -157,10 +165,11 @@ public class ImmersiveWorldPlugin extends Plugin
 		overlayManager.remove(gridOverlay);
 		overlayManager.remove(infoOverlay);
 		resetAll(false);
+		clientThread.invokeLater(() -> safely("shutDown", snowPiles::clear));
 	}
 
 	/**
-	 * WHAT: Clears every effect, cache and survey.
+	 * WHAT: Clears every effect, cache and survey but the snow piles, which only the client thread may touch.
 	 * FUNCTION: Resets the ground cache, the overlay, the walkers, the ambience, the scenery, the caves and the
 	 * weather, and forgets logged floors.
 	 * WHY: Shared by start, stop and area changes.
@@ -218,6 +227,10 @@ public class ImmersiveWorldPlugin extends Plugin
 		safely("onGameStateChanged", () ->
 		{
 			GameState state = event.getGameState();
+			if (state == GameState.LOADING || state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
+			{
+				snowPiles.clear();
+			}
 			if (state == GameState.LOADING)
 			{
 				resetAll(true);
@@ -236,7 +249,8 @@ public class ImmersiveWorldPlugin extends Plugin
 	 * ground around it and Scenery.refresh() finds the trees, dead trees, fires, fountains and fungus. Caves learns
 	 * whether your world spot is underground and, while you are, keeps the pools for fish. Weather picks the sky for
 	 * your region (cleared underground, in instances and when Weather is off, so nothing stays wet there) and, while
-	 * Weather is on outside, notes the roofs out to the rain's widest reach, the water and the puddles.
+	 * Weather is on outside, notes the roofs out to the rain's widest reach, the water and the puddles, and stands
+	 * piles of snow in the cold (never in PvP areas).
 	 * With the debug grid on, the tile under you is logged once per new floor mix.
 	 * WHY: Once a tick is plenty for the ambience, scenery and weather; the ground and objects rarely change.
 	 * PRE: Called by RuneLite each game tick.
@@ -258,6 +272,7 @@ public class ImmersiveWorldPlugin extends Plugin
 				scenery.clear();
 				caves.clear();
 				weather.clear();
+				snowPiles.clear();
 				return;
 			}
 			int percent = Math.max(ImmersiveWorldConfig.MIN_RANGE,
@@ -286,6 +301,14 @@ public class ImmersiveWorldPlugin extends Plugin
 				// The whole of the rain's widest reach, so zooming out never shows rain on a roof before the next tick.
 				weather.refresh(view, ground, ambience.getWater(), here.getSceneX(), here.getSceneY(),
 					Math.max(ambience.spawnArea() * Weather.RAIN_REACH, Weather.MAX_RAIN_TILES * Ground.TILE_SIZE));
+			}
+			if (config.weather() && outside && config.snowPiles() && ambience.isCold() && !pvpGuard.inPvpArea())
+			{
+				snowPiles.refresh(view, ground, weather, here.getSceneX(), here.getSceneY());
+			}
+			else
+			{
+				snowPiles.clear();
 			}
 			if (config.surfaceGrid())
 			{
