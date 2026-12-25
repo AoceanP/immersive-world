@@ -438,12 +438,11 @@ public final class Places
 			size));
 	}
 
-	/** Fine mist around a fountain or waterfall. */
-	public static void spray(HdField field, double x, double y, double top, double wide,
-		boolean blood)
+	/** Fine mist over a fountain's water, or at the foot of a waterfall. */
+	public static void spray(HdField field, double x, double y, double z, boolean blood)
 	{
-		Fires.Smoke mist = new Fires.Smoke(field, x + field.near(wide), y + field.near(wide),
-			top * field.between(0.07, 0.31), 14, field.between(38, 58), blood ? BLOOD_MIST : 0xE8F4FF, 0.27);
+		Fires.Smoke mist = new Fires.Smoke(field, x, y, z, 14, field.between(38, 58), blood ? BLOOD_MIST : 0xE8F4FF,
+			0.27);
 		mist.going(field.near(5), field.near(5), field.between(2, 9));
 		mist.push = 13 * field.getWind().gust(x, y);
 		mist.life = field.between(2.2, 3.4);
@@ -453,20 +452,20 @@ public final class Places
 		field.add(mist);
 	}
 
-	/** Water falling from a rim this far out: a fountain's top tier into the one below, or from there to its basin. */
-	public static void spill(HdField field, double x, double y, double top, double from, boolean high,
-		boolean blood)
+	/** Water falling from {x, y, height} on one level of a fountain to {x, y, height} on the water below it. */
+	public static void spill(HdField field, double x, double y, double[] fall, boolean blood)
 	{
-		double out = field.turn();
-		double speed = high ? field.between(5, 34) : field.between(10, 52);
-		Waters.Spill drop = new Waters.Spill(field, x + Math.cos(out) * from, y + Math.sin(out) * from,
-			top * (high ? 0.92 : 0.54), top * (high ? 0.505 : 0.176));
+		Waters.Spill drop = new Waters.Spill(field, x + fall[0], y + fall[1], fall[2] + 2, fall[5]);
+		double rise = field.between(15, 60);
+		double time = (rise + Math.sqrt(rise * rise + 2 * drop.gravity * (fall[2] + 2 - fall[5]))) / drop.gravity;
+		double speed = Math.hypot(fall[3] - fall[0], fall[4] - fall[1]) / time;
+		double out = Math.atan2(fall[4] - fall[1], fall[3] - fall[0]);
 		if (blood)
 		{
 			drop.rgb = BLOOD_DROP;
 			drop.ripple = BLOOD_RING;
 		}
-		drop.thrown(out, speed, field.between(15, 60));
+		drop.thrown(out, speed, rise);
 		field.add(drop);
 	}
 

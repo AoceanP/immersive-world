@@ -59,10 +59,12 @@ final class HdWorld implements Weather.Shower
 	private static final double BATS_AREA = 3;
 	/** How big a leaping fish is, before its species' own size. */
 	static final double LEAPER_SIZE = 6;
-	/** How far a fountain's mist and glints reach, as shares of its basin. */
+	/** How far a waterfall's mist and glints reach, as shares of its width. */
 	private static final double SPRAY_REACH = 0.7;
 	private static final double GLINT_REACH = 0.6;
-	/** How low and high a fountain glints, as shares of its height. */
+	/** How low and high a waterfall's mist starts and glints show, as shares of its height. */
+	private static final double LOWEST_SPRAY = 0.07;
+	private static final double HIGHEST_SPRAY = 0.31;
 	private static final double LOWEST_GLINT = 0.15;
 	private static final double HIGHEST_GLINT = 0.9;
 	/** How often a breath shows in the cold, per second; the same as the original look. */
@@ -726,7 +728,8 @@ final class HdWorld implements Weather.Shower
 
 	/**
 	 * WHAT: What fountains and waterfalls give off: mist, glints, and water spilling from tier to tier.
-	 * FUNCTION: One loop for each. A waterfall has no tiers, so nothing spills there.
+	 * FUNCTION: One loop for each. Mist and glints start on the fountain's own water, or around a waterfall's middle.
+	 * A waterfall has no tiers, so nothing spills there.
 	 * WHY: Keeps scenery() short.
 	 * PRE: As scenery().
 	 * POST: Things may be added.
@@ -738,8 +741,15 @@ final class HdWorld implements Weather.Shower
 		for (int i = due(Thing.SPRAY, on, fountains.size(), amount, step); i > 0; i--)
 		{
 			Scenery.Spot fountain = pick(fountains);
-			Places.spray(field, fountain.x, fountain.y, fountain.top, fountain.detail.wide * SPRAY_REACH,
-				fountain.isBloody());
+			if (fountain.water != null)
+			{
+				double[] spot = fountain.water.spot(this::chance);
+				Places.spray(field, fountain.x + spot[0], fountain.y + spot[1], spot[2], fountain.isBloody());
+				continue;
+			}
+			double reach = fountain.detail.wide * SPRAY_REACH;
+			Places.spray(field, fountain.x + field.near(reach), fountain.y + field.near(reach),
+				fountain.top * field.between(LOWEST_SPRAY, HIGHEST_SPRAY), fountain.isBloody());
 		}
 		for (int i = due(Thing.SPILL_HIGH, on, fountains.size(), amount, step); i > 0; i--)
 		{
@@ -752,6 +762,12 @@ final class HdWorld implements Weather.Shower
 		for (int i = due(Thing.FOUNTAIN_GLINT, on, fountains.size(), amount, step); i > 0; i--)
 		{
 			Scenery.Spot fountain = pick(fountains);
+			if (fountain.water != null)
+			{
+				double[] spot = fountain.water.spot(this::chance);
+				Places.glint(field, fountain.x + spot[0], fountain.y + spot[1], spot[2], fountain.isBloody());
+				continue;
+			}
 			double reach = fountain.detail.wide * GLINT_REACH;
 			Places.glint(field, fountain.x + field.near(reach), fountain.y + field.near(reach),
 				fountain.top * field.between(LOWEST_GLINT, HIGHEST_GLINT), fountain.isBloody());
@@ -760,21 +776,26 @@ final class HdWorld implements Weather.Shower
 
 	/**
 	 * WHAT: One drop of a fountain.
-	 * FUNCTION: From the lip of the top tier when high, otherwise from the rim of the middle one.
+	 * FUNCTION: Asks its water for a drop of its highest fall when high, otherwise of its lowest.
 	 * WHY: Shared by the two loops in fountains().
-	 * PRE: fountain has a detail.
-	 * POST: A drop may be added.
+	 * PRE: None.
+	 * POST: A drop is added, unless the fountain has no falls to read or no spot suits.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
 	private void spill(Scenery.Spot fountain, boolean high)
 	{
-		Detail detail = fountain.detail;
-		if (!detail.falls)
+		double[] drop = fountain.water == null ? null : fountain.water.drop(high, this::chance);
+		if (drop != null)
 		{
-			Places.spill(field, fountain.x, fountain.y, fountain.top, high ? detail.lip : detail.waist, high,
-				fountain.isBloody());
+			Places.spill(field, fountain.x, fountain.y, drop, fountain.isBloody());
 		}
+	}
+
+	/** A random number from 0 to 1, for Water to pick its spots with. */
+	private double chance()
+	{
+		return field.between(0, 1);
 	}
 
 	/**

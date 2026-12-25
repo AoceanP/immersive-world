@@ -24,6 +24,9 @@
  */
 package com.immersiveworld.hd;
 
+import java.util.List;
+import java.util.stream.Collectors;
+
 /** Lets tests outside this package look inside a field. */
 public final class Peek
 {
@@ -36,5 +39,15 @@ public final class Peek
 	public static int count(HdField field)
 	{
 		return field.size();
+	}
+
+	/** Where every thing of one kind is, as {x, y, z}. */
+	public static List<double[]> places(HdField field, String kind)
+	{
+		return field.getBits().stream().filter(bit -> bit.getClass().getSimpleName().equals(kind))
+			.map(bit -> new double[]
+			{
+				bit.x, bit.y, bit.z
+			}).collect(Collectors.toList());
 	}
 }

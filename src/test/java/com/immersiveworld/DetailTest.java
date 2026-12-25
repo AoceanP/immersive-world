@@ -111,20 +111,13 @@ public class DetailTest
 		assertEquals(Detail.SMALLEST_FIRE, Detail.of(Scenery.Source.FIRE, "Fire", null, 20).size, EXACT_MATCH);
 	}
 
-	/** Water spills from a fountain's own tiers, inside its basin, and never from a waterfall. */
+	/** A fountain is as wide as its basin. */
 	@Test
-	public void waterSpillsFromTheTiers()
+	public void fountainsAreAsWideAsTheirBasin()
 	{
 		Detail tiered = Detail.of(Scenery.Source.FOUNTAIN, "Fountain",
 			Fakes.shape(128, 40, 0, 96, 160, 0, 26, 340, 0), 352);
 		assertEquals(128, tiered.wide, EXACT_MATCH);
-		assertEquals(96, tiered.waist, EXACT_MATCH);
-		assertEquals(26, tiered.lip, EXACT_MATCH);
-		assertFalse(tiered.falls);
-		Detail statue = Detail.of(Scenery.Source.FOUNTAIN, "Fountain", Fakes.shape(120, 90, 0, 120, 190, 0), 199);
-		assertTrue("a broad statue's lip is kept narrow", statue.lip < statue.wide / 2);
-		assertTrue("a wall as wide as the basin isn't a tier", statue.waist < statue.wide * Detail.WIDE_WAIST);
-		assertTrue(Detail.of(Scenery.Source.FOUNTAIN, "Waterfall", null, 264).falls);
 	}
 
 	/** A broken pine whose height the game hasn't measured yet says 1000, but isn't taken for a standing one. */
@@ -141,7 +134,7 @@ public class DetailTest
 		assertEquals(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, living));
 		assertEquals("with nothing to measure, the usual height is used", Scenery.TREE_TOP,
 			Scenery.topOf(Scenery.Source.TREE, Fakes.standing(Fakes.shape(), Scenery.UNMEASURED_HEIGHT)), EXACT_MATCH);
-		assertEquals("a height the game did measure still counts", PINE_HEIGHT,
+		assertEquals("what it says never counts over its shape", STUMP_HEIGHT,
 			Scenery.topOf(Scenery.Source.TREE, Fakes.standing(Fakes.shape(20, 0, 0, 10, STUMP_HEIGHT, 0),
 				(int) PINE_HEIGHT)), EXACT_MATCH);
 		assertEquals("one that reports nothing is measured too", STUMP_HEIGHT,

@@ -12,7 +12,7 @@ Part of the Immersive series, with Immersive Skilling, Immersive Questing, Immer
 - **Trees:** each tree drops its own leaf, swinging down and shuffling over the ground when a gust comes by. Pines drop needles, dusted with snow in the cold, and palms drop whole fronds. Once in a long while a pine cone, an acorn or a coconut falls and bounces.
 - **Your steps:** blades of grass, low rolls of dust, boot prints with a heel, and proper splashes. When you teleport in, dust curls away from you with a ring of mist.
 - **Out in the open:** near and far snowflakes, long threads of sand with a rare small whirl, dandelion seeds, butterflies that glide and land, bubbling lava, light shimmering on water, and breath that drifts away.
-- **Fires and fountains:** smoke curls and leans, sparks trail behind, and firelight flickers on the ground. Water spills down a fountain's tiers, and blood fountains and bloody waterfalls run red.
+- **Fires and fountains:** smoke curls and leans, sparks trail behind, and firelight flickers on the ground. Water spills down a fountain's tiers and lands in the water below, and blood fountains and bloody waterfalls run red.
 - **Swamps, graves and caves:** calm, low mist, fireflies with trails, ghost flames that light the ground, bats with real wings, and drips that splash.
 
 ## What the ground does
@@ -69,7 +69,7 @@ The plugin also looks at the objects near you every game tick: trees, dead trees
 - **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Stumps and broken trees stay bare.
 - **Haunted dead trees:** pale will-o'-wisps drift around dead and bare trees, pulsing and bobbing as they go, while a few dry grey leaves fall and cold mist hugs the roots. Bare trees the game simply calls "Tree", like the ones in the Wilderness, are spotted by their shape, so they no longer drop green leaves.
 - **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet, and a fireplace only smokes while its fire is burning.
-- **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets.
+- **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets. A fountain's start right on its water, and dry ones give off nothing.
 - **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.
 - **Swamp life:** over swamp water, fireflies blink and low mist creeps across the surface.
 - **Cave life:** underground, water drips from the ceiling and leaves a little splash ring where it lands, bats flit across now and then, cave pools come alive with fish (dark shapes circling under the surface, rings where they rise for flies, and leaps with a splash and spray; trout, salmon, perch, whiskered catfish, pale blind cave fish, and the odd big carp or glowing glowfish), cool mist hugs the floor, fungus gives off glowing green spores, and dust hangs in the light around torches.

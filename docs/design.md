@@ -23,7 +23,7 @@ the game already draws and paints effects over the scene. It never changes the s
 | Falling leaves | Trees within 10 tiles | Leaves shaped and coloured per tree (lobed maple, thin willow, yew needles) tumble, sway and flip to a paler underside, then lie on the ground for 3 seconds; stumps and patches skipped |
 | Haunted dead trees (1.7.0) | Dead trees within 10 tiles, and bare trees named "Tree" | Will-o'-wisps (pale green or blue, pulsing and bobbing) wander round the trunk, dry grey leaves fall, cold mist hugs the roots |
 | Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
-| Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets |
+| Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets, on the water in a fountain's model |
 | Butterflies | 55% or more grass | Wanderers that snake about and flap |
 | Swamp life | Swamp water (texture 25) nearby | Blinking fireflies and low creeping mist |
 | Cave life | Underground: world y 9000 or more | Drips with splash rings, bats, fish in pools, floor mist; spores from fungus and dust in torch light |
@@ -152,8 +152,9 @@ Raised ground and floor tiles read their corner heights from the view's array, i
 they came from the scene's extended array, which is 40 tiles bigger on every side, so cliffs and mounds were
 judged from ground 40 tiles away. Tiles in a bridge column read the floor above, as the game draws decks.
 
-Animated objects, such as many torches, can report no height, so `Scenery.topOf()` measures their shape
-instead, and smoke rises from the flame rather than the base.
+The height an object reports is only a guess: moving objects share one scratch model, so it can be another object's,
+and it's 1000 until the game measures it. So `Scenery.topOf()` measures the shape itself. A still object is its own
+model, and `getModel()` gives null for it, so `Scenery.meshOf()` reads both kinds.
 
 ## Reading the ground
 
@@ -189,6 +190,13 @@ lighting keeps hue and saturation, so leaves are still found, but snow isn't loo
 counts as alive and is read again next survey. Each dead tree gives off about 0.3 will-o'-wisps, 0.15
 dry leaves and 0.4 grave mist puffs a second (capped at 3, 2 and 4). A wisp wanders like a firefly for 5 to 8
 seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
+
+Fountains (1.11.1): `Water` cuts a fountain's model into slices 20 units thick and keeps each with at least 50 square
+units of water seen from above, so an upright curtain isn't a pool. Each level falls into the first one at least 20
+below it that is bigger, or else at least 8 units wider. Drops start on the upper water and land on the lower, and mist
+and glints start on the water too, in both looks. Some water fades out now and then, so the reading with the most water
+is kept until the next loading screen. Waterfalls keep to the middle of their object, as the water at their top is often
+the river behind them.
 
 ## How a step becomes an effect
 
@@ -231,6 +239,7 @@ seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
 | `Caves.java` | Knows whether you're underground; spawns drips, bats, fish and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
 | `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name ("Tree"s and "Pine tree"s by shape too); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
+| `Water.java` | Where the water is in a fountain's model. |
 | `Weather.java` | Regions, climates and the hourly fronts; fades between skies; spawns rain around you, off roofed tiles. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |
 | `WorldOverlay.java` | Updates and draws marks and particles each frame; `guardedDraw()`. |

@@ -34,7 +34,7 @@ import net.runelite.api.Model;
  * far up its flame burns.
  * FUNCTION: of() reads the kind from the name and measures the widths from the model.
  * WHY: The original look goes by a tree's colours and the height of an object. The HD look drops needles, fronds and
- * each tree's own leaf from inside its branches, and starts smoke and water where the flame and the tiers are.
+ * each tree's own leaf from inside its branches, and starts smoke where the flame is.
  * PRE: Client thread while measuring, as the model belongs to the game.
  * POST: Not applicable; it never changes once made.
  * RETURN: Not applicable.
@@ -49,15 +49,6 @@ final class Detail
 	static final double USUAL_WIDTH = 110;
 	/** Branches start this far up a tree, so what's below, such as a farming patch, doesn't make it look wider. */
 	static final double LEAVES_FROM = 0.4;
-	/** A fountain's lip is the part above this much of its height; its waist is between these two. */
-	static final double LIP_FROM = 0.8;
-	static final double WAIST_FROM = 0.35;
-	static final double WAIST_TO = 0.5;
-	/** How wide the lip and the waist can be, as shares of the basin. Anything wider is a statue or the basin. */
-	static final double THIN_LIP = 0.05;
-	static final double WIDE_LIP = 0.35;
-	static final double WIDE_WAIST = 0.85;
-	static final double USUAL_WAIST = 0.6;
 	/** The height of a fire of the usual size, and how small or big one can count as. */
 	static final double USUAL_FIRE = 195;
 	static final double SMALLEST_FIRE = 0.5;
@@ -77,14 +68,9 @@ final class Detail
 	final TreeLook look;
 	/** How far its leaves or its basin reach from its middle, in local units. */
 	final double wide;
-	/** How far the top and the middle of a fountain reach. */
-	final double lip;
-	final double waist;
 	/** How far up the fire burns, as a share of its height, and how big a fire it is, 1 being a campfire. */
 	final double flame;
 	final double size;
-	/** Whether it's a waterfall, which has no tiers for water to spill from. */
-	final boolean falls;
 
 	/**
 	 * WHAT: Makes a detail.
@@ -95,21 +81,18 @@ final class Detail
 	 * RETURN: Not applicable.
 	 * THROWS: NullPointerException if look is null.
 	 */
-	Detail(TreeLook look, double wide, double lip, double waist, double flame, double size, boolean falls)
+	Detail(TreeLook look, double wide, double flame, double size)
 	{
 		this.look = Checks.notNull(look, "look");
 		this.wide = wide;
-		this.lip = lip;
-		this.waist = waist;
 		this.flame = flame;
 		this.size = size;
-		this.falls = falls;
 	}
 
 	/**
 	 * WHAT: The detail of one object.
 	 * FUNCTION: Reads the kind of tree and fire from the name. A tree's width is how far its model reaches above
-	 * LEAVES_FROM; a fountain's is how far it reaches anywhere, with its lip and waist measured too.
+	 * LEAVES_FROM; a fountain's is how far it reaches anywhere.
 	 * WHY: One place that turns a name and a model into everything the HD look asks for.
 	 * PRE: Client thread; name isn't null; top is above 0; mesh may be null.
 	 * POST: Nothing changes.
@@ -125,11 +108,7 @@ final class Detail
 		double wide = reach > 0 ? Math.max(SMALLEST_WIDTH, Math.min(LARGEST_WIDTH, reach)) : USUAL_WIDTH;
 		boolean torch = lower.contains("torch");
 		double size = torch ? TORCH_SIZE : Math.max(SMALLEST_FIRE, Math.min(BIGGEST_FIRE, top / USUAL_FIRE));
-		double lip = Math.max(THIN_LIP * wide, Math.min(WIDE_LIP * wide, reach(mesh, top * LIP_FROM, top)));
-		double waist = reach(mesh, top * WAIST_FROM, top * WAIST_TO);
-		boolean shaped = waist > lip && waist <= WIDE_WAIST * wide;
-		return new Detail(look, wide, lip, shaped ? waist : USUAL_WAIST * wide, flameOf(lower), size,
-			lower.contains("waterfall"));
+		return new Detail(look, wide, flameOf(lower), size);
 	}
 
 	/**
@@ -219,7 +198,7 @@ final class Detail
 	 * WHAT: How far a model reaches sideways between two heights.
 	 * FUNCTION: The furthest any of its corners there is from its middle, along either axis. The game counts heights
 	 * downwards, so a corner's height is its negative y.
-	 * WHY: Leaves should start inside the leaves, and water should fall from the rim it runs over.
+	 * WHY: Leaves should start inside the leaves, and mist over the water.
 	 * PRE: None; mesh may be null.
 	 * POST: Nothing changes.
 	 * RETURN: the reach in local units, or 0 when there's nothing there

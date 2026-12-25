@@ -93,6 +93,8 @@ class Scenery
 	private static final List<String> NO_WATER_WORDS = List.of("broken", "(dry)", "rocks");
 	/** Fires that are only lit some of the time under the same name. */
 	private static final String HEARTH_WORD = "fireplace";
+	/** Waterfalls keep to their middle: the water at their top is often the river behind them. */
+	private static final String FALLS_WORD = "waterfall";
 	/** The height the game reports for a model it hasn't measured yet. It isn't a real height. */
 	static final int UNMEASURED_HEIGHT = 1000;
 	/** The least a pine with needles stands, in local units (a tile); lower ones are stumps with ferns around them. */
@@ -248,9 +250,9 @@ class Scenery
 	static final double DROPLET_MAX_RATE = 12;
 	/** A fountain's top when its model doesn't say, in local units. */
 	static final int FOUNTAIN_TOP = 140;
-	/** Mist and droplets start at this part of the fountain's height. */
+	/** A waterfall's mist and droplets start at this part of its height. */
 	static final double MIST_HEIGHT = 0.6;
-	/** How far from the middle mist and droplets may start, either way on each axis, in local units. */
+	/** How far from a waterfall's middle they may start, either way on each axis, in local units. */
 	static final double SPRAY_REACH = 60;
 	/** Mist rise speed range, in local units per second. */
 	static final double MIST_RISE_LOW = 8;
@@ -274,10 +276,11 @@ class Scenery
 	private static final int FOUNTAIN_TEXTURE = 17;
 	/** There must be more than this many red faces for each blue one, or it's water beside something red. */
 	static final int RED_FOR_BLUE = 2;
-	/** The hues of the game's water, and how strong they are at least. */
+	/** The hues of the game's water, how strong they are at least, and how weak the palest water is. */
 	static final int WATER_HUE_LOW = 24;
 	static final int WATER_HUE_HIGH = 44;
 	static final int WATER_SATURATION = 2;
+	static final int PALE_SATURATION = 1;
 
 	// Underground: fungus spores and dust in torch light, both drawn as glowing SPORE specks.
 	/** A fungus's top when its model doesn't say, in local units. */
@@ -350,6 +353,8 @@ class Scenery
 		final int colourB;
 		// What only the HD look needs, or null while it's off.
 		final Detail detail;
+		// A fountain's water, or null for anything else, waterfalls included.
+		Water water;
 
 		/**
 		 * WHAT: Makes a spot for the original look.
@@ -398,6 +403,18 @@ class Scenery
 		{
 			return source == Source.FOUNTAIN && colourB == BLOOD_DROP_COLOUR;
 		}
+
+		/** Where a fountain's next mist or drop starts, as {x, y, height}: on its water, or by a waterfall's middle. */
+		double[] start(Particles particles)
+		{
+			double[] spot = water != null ? water.spot(() -> particles.between(0, 1)) : new double[]
+			{
+				near(particles, SPRAY_REACH), near(particles, SPRAY_REACH), top * MIST_HEIGHT
+			};
+			spot[0] += x;
+			spot[1] += y;
+			return spot;
+		}
 	}
 
 	/**
@@ -439,9 +456,9 @@ class Scenery
 	private final Map<Integer, Source> shapes = new HashMap<>();
 	// What the HD look measured of each object, so each model is only measured once.
 	private final Map<Integer, Measured> measured = new HashMap<>();
-	/** The tallest each fountain has been seen, and whether each runs with blood, by object id. */
-	private final Map<Integer, Double> fountainTops = new HashMap<>();
+	/** Whether each fountain runs with blood, by object id, and its water, by id, place and number of faces. */
 	private final Map<Integer, Boolean> bloody = new HashMap<>();
+	private final Map<List<Integer>, Water> waters = new HashMap<>();
 	// The last survey, one list per source.
 	private final List<Spot> trees = new ArrayList<>();
 	private final List<Spot> deadTrees = new ArrayList<>();
@@ -537,7 +554,7 @@ class Scenery
 				return Source.NONE;
 			}
 		}
-		if (lower.contains("fountain") || lower.contains("waterfall"))
+		if (lower.contains("fountain") || lower.contains(FALLS_WORD))
 		{
 			return NO_WATER_WORDS.stream().anyMatch(lower::contains) ? Source.NONE : Source.FOUNTAIN;
 		}
@@ -608,7 +625,8 @@ class Scenery
 
 	/**
 	 * WHAT: Forgets the survey and timers.
-	 * FUNCTION: Empties the spot lists and zeroes the timers; what was read from names and models stays.
+	 * FUNCTION: Empties the spot lists and zeroes the timers, and forgets the fountains; what else was read from names
+	 * and models stays.
 	 * WHY: After a new area loads, the old spots are wrong.
 	 * PRE: Client thread.
 	 * POST: Nothing spawns until the next refresh().
@@ -629,7 +647,7 @@ class Scenery
 		ghostlightDue = 0;
 		dryLeafDue = 0;
 		graveMistDue = 0;
-		fountainTops.clear();
+		waters.clear();
 		bloody.clear();
 	}
 
@@ -888,35 +906,36 @@ class Scenery
 			{
 				if (object != null && tile.getSceneLocation().equals(object.getSceneMinLocation()))
 				{
-					add(object.getId(), object.getLocalLocation(), object.getRenderable(), spots);
+					add(object.getId(), object.getLocalLocation(), object.getRenderable(), object.getModelOrientation(),
+						spots);
 				}
 			}
 		}
 		WallObject wall = tile.getWallObject();
 		if (wall != null)
 		{
-			add(wall.getId(), wall.getLocalLocation(), wall.getRenderable1(), spots);
+			add(wall.getId(), wall.getLocalLocation(), wall.getRenderable1(), 0, spots);
 		}
 		DecorativeObject decoration = tile.getDecorativeObject();
 		if (decoration != null)
 		{
-			add(decoration.getId(), decoration.getLocalLocation(), decoration.getRenderable(), spots);
+			add(decoration.getId(), decoration.getLocalLocation(), decoration.getRenderable(), 0, spots);
 		}
 	}
 
 	/**
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
 	 * FUNCTION: Reads the name showing now and asks sourceFor() what it gives off. If it's not NONE, builds a Spot at
-	 * the object's centre, with its top from topOf(), or steadyTop() for a fountain. A tree gets its leaf colours, a
-	 * dead tree DRY_LEAF and ASH_LEAF for its leaves, and a fountain the colours of its water. In the HD look, living
-	 * pines and palms not named "tree" count too, and every spot gets a Detail.
+	 * the object's centre, with its top from topOf(). A tree gets its leaf colours, a dead tree DRY_LEAF and ASH_LEAF
+	 * for its leaves, and a fountain its water and the colours of it; a fountain with none to read gives off
+	 * nothing. In the HD look, living pines and palms not named "tree" count too, and all get a Detail.
 	 * WHY: One place that turns an object into a spot.
-	 * PRE: Client thread.
+	 * PRE: Client thread; turn is the object's model orientation, 0 to 2047.
 	 * POST: spots may grow; the source, shape, measured and fountain caches may fill in.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void add(int id, LocalPoint at, Renderable model, List<Spot> spots)
+	void add(int id, LocalPoint at, Renderable model, int turn, List<Spot> spots)
 	{
 		if (at == null)
 		{
@@ -938,6 +957,7 @@ class Scenery
 		}
 		int colourA = 0;
 		int colourB = 0;
+		Water water = null;
 		if (source == Source.TREE)
 		{
 			int[] colours = leafColours(name);
@@ -951,30 +971,63 @@ class Scenery
 		}
 		else if (source == Source.FOUNTAIN)
 		{
+			if (!name.toLowerCase(Locale.ROOT).contains(FALLS_WORD))
+			{
+				water = waterOf(id, at, meshOf(model), turn);
+				if (water == null)
+				{
+					return;
+				}
+			}
 			boolean blood = isBlood(id, model);
 			colourA = blood ? BLOOD_MIST_COLOUR : FOUNTAIN_MIST_COLOUR;
 			colourB = blood ? BLOOD_DROP_COLOUR : Effects.SPLASH_COLOUR;
 		}
-		double top = source == Source.FOUNTAIN ? steadyTop(id, model) : topOf(source, model);
+		double top = topOf(source, model);
 		Detail detail = hdLook ? detailFor(id, source, name, model, top) : null;
-		spots.add(new Spot(source, at.getX(), at.getY(), top, colourA, colourB, detail));
+		Spot spot = new Spot(source, at.getX(), at.getY(), top, colourA, colourB, detail);
+		spot.water = water;
+		spots.add(spot);
 	}
 
 	/**
-	 * WHAT: How tall a fountain is, however its water moves.
-	 * FUNCTION: The tallest topOf() has given for this id so far.
-	 * WHY: A fountain's height goes up and down as its water plays. Spray and drops that followed it jumped about.
-	 * PRE: Client thread; model may be null.
-	 * POST: The tallest height is remembered until clear(), unless the model isn't loaded yet.
-	 * RETURN: the top, in local units
+	 * WHAT: A fountain's water.
+	 * FUNCTION: Reads it as the model shows it now, and returns the reading with the most water so far. Each place and
+	 * number of faces has its own, as one id can be turned another way or change its model.
+	 * WHY: Some of the water fades out for a moment now and then. A reading from such a moment, if it was kept, moved
+	 * the spray until the next loading screen.
+	 * PRE: Client thread; at isn't null; mesh may be null; turn is the object's model orientation.
+	 * POST: The reading is remembered until clear().
+	 * RETURN: the water, or null when the model isn't loaded yet or has never had any
 	 * THROWS: Nothing.
 	 */
-	double steadyTop(int id, Renderable model)
+	private Water waterOf(int id, LocalPoint at, Model mesh, int turn)
 	{
-		double now = topOf(Source.FOUNTAIN, model);
-		int says = model == null ? 0 : model.getModelHeight();
-		boolean known = says > 0 && says != UNMEASURED_HEIGHT || model != null && model.getModel() != null;
-		return known ? fountainTops.merge(id, now, Math::max) : now;
+		if (!hasColours(mesh))
+		{
+			return null;
+		}
+		List<Integer> key = List.of(id, at.getX(), at.getY(), mesh.getFaceCount());
+		Water now = Water.of(mesh, turn);
+		Water most = waters.get(key);
+		if (now != null && (most == null || now.area > most.area))
+		{
+			waters.put(key, now);
+			return now;
+		}
+		return most;
+	}
+
+	/** The model something shows now, or null. A still object is its own model, and gives null when asked for one. */
+	static Model meshOf(Renderable renderable)
+	{
+		return renderable == null || renderable instanceof Model ? (Model) renderable : renderable.getModel();
+	}
+
+	/** Whether a model is there with colours to read. */
+	static boolean hasColours(Model mesh)
+	{
+		return mesh != null && (mesh.getUnlitFaceColors() != null || mesh.getFaceColors1() != null);
 	}
 
 	/**
@@ -994,8 +1047,8 @@ class Scenery
 		{
 			return known;
 		}
-		Model mesh = model == null ? null : model.getModel();
-		if (mesh == null || mesh.getUnlitFaceColors() == null && mesh.getFaceColors1() == null)
+		Model mesh = meshOf(model);
+		if (!hasColours(mesh))
 		{
 			return false;
 		}
@@ -1048,6 +1101,38 @@ class Scenery
 	}
 
 	/**
+	 * WHAT: Whether a face is water.
+	 * FUNCTION: A face the game draws is, with a water texture, or a water blue when it has no texture. In a fountain
+	 * of blood, blood red counts instead of the blue.
+	 * WHY: Water.of() finds a fountain's water with it.
+	 * PRE: mesh has face colours, and face is one of its faces; least is how strong the blue must be, 0 to 7.
+	 * POST: Nothing changes.
+	 * RETURN: true when it is
+	 * THROWS: Nothing.
+	 */
+	static boolean isWater(Model mesh, int face, boolean blood, int least)
+	{
+		int[] shown = mesh.getFaceColors3();
+		byte[] clear = mesh.getFaceTransparencies();
+		if (shown != null && shown[face] == HIDDEN_FACE_COLOUR
+			|| clear != null && (clear[face] & BYTE_MASK) == INVISIBLE_FACE)
+		{
+			return false;
+		}
+		short[] textures = mesh.getFaceTextures();
+		if (textures != null && textures[face] != NO_TEXTURE)
+		{
+			return textures[face] == FOUNTAIN_TEXTURE || Surface.isWaterTexture(textures[face]);
+		}
+		short[] unlit = mesh.getUnlitFaceColors();
+		int hsl = unlit != null ? unlit[face] : mesh.getFaceColors1()[face];
+		int hue = (hsl >> HUE_SHIFT) & HUE_MASK;
+		int saturation = (hsl >> SATURATION_SHIFT) & SATURATION_MASK;
+		return blood ? hue == 0 && saturation >= BLOOD_SATURATION
+			: hue >= WATER_HUE_LOW && hue <= WATER_HUE_HIGH && saturation >= least;
+	}
+
+	/**
 	 * WHAT: The detail of one object, measured once.
 	 * FUNCTION: Returns what's cached for the id while its name and height are still the same; otherwise asks
 	 * Detail.of() and caches it. A model that isn't loaded yet isn't cached, so the next survey tries again.
@@ -1065,7 +1150,7 @@ class Scenery
 		{
 			return known.detail;
 		}
-		Model mesh = model == null ? null : model.getModel();
+		Model mesh = meshOf(model);
 		Detail detail = Detail.of(source, name, mesh, top);
 		if (mesh != null)
 		{
@@ -1312,12 +1397,12 @@ class Scenery
 
 	/**
 	 * WHAT: How tall an object is.
-	 * FUNCTION: Uses the height the object reports. Animated objects, such as many torches, can report no height, and
-	 * an object the game hasn't measured yet reports UNMEASURED_HEIGHT; for those it measures the shape the object
-	 * would draw through meshHeight(). If that gives nothing either, it uses the source's default. The result is
+	 * FUNCTION: Measures the shape the object would draw, through meshHeight(). When that gives nothing it uses the
+	 * height the object reports, unless that's UNMEASURED_HEIGHT, and then the source's default. The result is
 	 * clamped to MIN_TOP..MAX_TOP.
-	 * WHY: Leaves should fall from the canopy and smoke rise from the flame, whatever size the object is. Believing
-	 * UNMEASURED_HEIGHT made broken and fallen pines look tall enough to be standing, so leaves fell from bare trees.
+	 * WHY: Leaves should fall from the canopy and smoke rise from the flame, whatever size the object is. The height an
+	 * object reports is only a guess: UNMEASURED_HEIGHT until the game measures it, and another object's when it moves,
+	 * as those share one scratch model.
 	 * PRE: Client thread when model isn't null; model may be null.
 	 * POST: Nothing changes.
 	 * RETURN: the top, in local units
@@ -1325,14 +1410,10 @@ class Scenery
 	 */
 	static double topOf(Source source, Renderable model)
 	{
-		int height = 0;
-		if (model != null)
+		int height = meshHeight(meshOf(model));
+		if (height <= 0 && model != null && model.getModelHeight() != UNMEASURED_HEIGHT)
 		{
 			height = model.getModelHeight();
-			if (height <= 0 || height == UNMEASURED_HEIGHT)
-			{
-				height = meshHeight(model.getModel());
-			}
 		}
 		if (height <= 0)
 		{
@@ -1510,16 +1591,16 @@ class Scenery
 		for (int i = 0; mistDue >= 1 && i < most; i++, mistDue--)
 		{
 			Spot fountain = pick(particles, fountains);
-			particles.drift(Particles.Kind.MIST, fountain.x + near(particles, SPRAY_REACH),
-				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 0, 0,
+			double[] start = fountain.start(particles);
+			particles.drift(Particles.Kind.MIST, start[0], start[1], start[2], 0, 0,
 				particles.between(MIST_RISE_LOW, MIST_RISE_HIGH), particles.between(MIST_SHORT, MIST_LONG),
 				FOUNTAIN_MIST_SIZE, fountain.colourA);
 		}
 		for (int i = 0; dropletDue >= 1 && i < most; i++, dropletDue--)
 		{
 			Spot fountain = pick(particles, fountains);
-			particles.burst(Particles.Kind.DROPLET, fountain.x + near(particles, SPRAY_REACH),
-				fountain.y + near(particles, SPRAY_REACH), fountain.top * MIST_HEIGHT, 1, 1, fountain.colourB);
+			double[] start = fountain.start(particles);
+			particles.burst(Particles.Kind.DROPLET, start[0], start[1], start[2], 1, 1, fountain.colourB);
 		}
 		for (int i = 0; sporeDue >= 1 && i < most; i++, sporeDue--)
 		{

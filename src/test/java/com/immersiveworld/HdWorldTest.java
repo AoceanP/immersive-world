@@ -34,8 +34,11 @@ import com.immersiveworld.hd.Peek;
 import com.immersiveworld.hd.Steps;
 import com.immersiveworld.hd.TreeLook;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import net.runelite.api.Client;
 import org.junit.Test;
@@ -48,6 +51,9 @@ public class HdWorldTest
 	private static final double SPOT = 6400;
 	private static final int WATCH_FRAMES = 200;
 	private static final double EXACT_MATCH = 1e-9;
+	/** How far a fountain's water is from its middle, and how far a drop can fly past its spot in one frame. */
+	private static final double OFF_CENTRE = 200;
+	private static final double FRAME_DRIFT = 5;
 
 	/** An empty HD world, ready for a frame of this ambience. */
 	private static HdWorld world(ImmersiveWorldConfig.Quality quality, Ambience ambience)
@@ -429,5 +435,69 @@ public class HdWorldTest
 		assertTrue(world.isEmpty());
 		world.update(FRAME_SECONDS);
 		assertTrue(world.isEmpty());
+	}
+
+	/** Level water in a square this far to each side of a spot east of the fountain's middle. */
+	private static Water.Level square(double reach, double height)
+	{
+		double low = OFF_CENTRE - reach;
+		double high = OFF_CENTRE + reach;
+		List<double[]> pieces = new ArrayList<>();
+		pieces.add(new double[]
+		{
+			low, -reach, height, high, -reach, height, high, reach, height
+		});
+		pieces.add(new double[]
+		{
+			low, -reach, height, high, reach, height, low, reach, height
+		});
+		return new Water.Level(pieces);
+	}
+
+	/** Mist, glints and drops all start on a fountain's own water, and drops end there, with rings where they land. */
+	@Test
+	public void fountainsKeepToTheirWater()
+	{
+		Scenery.Spot fountain = new Scenery.Spot(Scenery.Source.FOUNTAIN, SPOT, SPOT, 900, 0, 0,
+			Detail.of(Scenery.Source.FOUNTAIN, "Fountain", null, 900));
+		fountain.water = new Water(Arrays.asList(square(10, 140), square(40, 76), square(90, 10)));
+		Scenery place = new Scenery(null);
+		place.set(Collections.singletonList(fountain));
+		HdWorld world = world(ImmersiveWorldConfig.Quality.HIGH, new Ambience());
+		added(world, now -> now.scenery(place, scenery(true), FRAME_SECONDS, 1));
+		Set<Long> starts = new HashSet<>();
+		for (String kind : Arrays.asList("Smoke", "Glint", "Spill"))
+		{
+			List<double[]> places = Peek.places(world.getField(), kind);
+			assertFalse(kind, places.isEmpty());
+			for (double[] at : places)
+			{
+				long height = Math.round("Spill".equals(kind) ? at[2] - 2 : at[2]);
+				assertTrue(kind + " at " + height, height == 140 || height == 76 || height == 10);
+				assertOnWater(kind, at, height == 140 ? 10 : height == 76 ? 40 : 90);
+				starts.add("Spill".equals(kind) ? height : 0);
+			}
+		}
+		assertTrue("both falls run", starts.contains(140L) && starts.contains(76L));
+		int landed = 0;
+		for (double time = 0; time < 1.5; time += FRAME_SECONDS)
+		{
+			world.getField().update(FRAME_SECONDS);
+			for (double[] ring : Peek.places(world.getField(), "Ring"))
+			{
+				landed++;
+				assertOnWater("ring", ring, Math.round(ring[2]) == 76 ? 40 : 90);
+				assertTrue("clear of the bowl it fell from", Math.round(ring[2]) == 76
+					|| Math.hypot(ring[0] - SPOT - OFF_CENTRE, ring[1] - SPOT) > 40);
+			}
+		}
+		assertTrue(landed > 0);
+	}
+
+	/** Fails unless a place is within this reach of the water's middle, give or take what a drop moves in a frame. */
+	private static void assertOnWater(String kind, double[] at, double reach)
+	{
+		assertEquals(kind, SPOT + OFF_CENTRE, at[0], reach + FRAME_DRIFT);
+		assertEquals(kind, SPOT, at[1], reach + FRAME_DRIFT);
 	}
 }
