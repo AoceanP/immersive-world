@@ -21,7 +21,7 @@ the game already draws and paints effects over the scene. It never changes the s
 | Cold breath | Snowfall conditions | Every few seconds, puffs from your mouth in the way you face |
 | Indoor dust | 45% or more of nearby tiles are wood or unknown floor, and roofed tiles within 6 | Tiny pale specks hang over the roofed tiles |
 | Falling leaves | Trees within 10 tiles | Leaves shaped and coloured per tree (lobed maple, thin willow, yew needles) tumble, sway and flip to a paler underside, then lie on the ground for 3 seconds; stumps and patches skipped |
-| Haunted dead trees (1.7.0) | Dead trees within 10 tiles, and bare trees named "Tree" | Will-o'-wisps (pale green or blue, pulsing and bobbing) wander round the trunk, dry grey leaves fall, cold mist hugs the roots |
+| Haunted dead trees (1.7.0) | Trees named "Dead tree" or "Dying tree" within 10 tiles | Will-o'-wisps (pale green or blue, pulsing and bobbing) wander round the trunk, dry grey leaves fall, cold mist hugs the roots |
 | Fire smoke | Fires, torches and braziers within 10 tiles | Rising grey smoke that grows, and sparks; unlit ones skipped |
 | Fountain mist | Fountains and waterfalls within 10 tiles | Soft mist and a few droplets, on the water in a fountain's model |
 | Butterflies | 55% or more grass | Wanderers that snake about and flap |
@@ -140,6 +140,12 @@ point is nearer the camera, through the air and counting the effect's height, by
 Corners are weighted by their distance, as perspective does, and the mesh is only built the first time an effect
 falls inside the shape that frame.
 
+Since 1.11.2 (World #8), what's past the scenery's reach, which only weather needs, is gathered in eight slices by
+column, one a frame. A slice keeps its camera, and is asked where an effect was on screen then, as old places on screen
+let rain through walls while the camera turned. All are gathered at once when the floors drawn change, the reach grows,
+you move more than a tile, or the camera turns over 18 degrees, zooms over 15% or shifts over 100 pixels. The sky tint
+is 96 flat bands: 1.9 ms at 1646 by 1009, where Java's own gradient took 5.3.
+
 Up to 1.6.0 each object had one distance, from its anchor. That leaked past big things: a tree canopy or a roof
 reaches out over effects nearer the camera than its trunk or middle, and a wall stands on its tile's edge, so the
 tile behind it read as level with it. Boats (their own world view moves their models) and models with more than
@@ -177,17 +183,18 @@ into a tree, fire, fountain or fungus, remembering the answer per name. It keeps
 with a height taken from the model. Each frame it spawns leaves, smoke, sparks, mist and droplets (and,
 underground, spores and torch dust) from random spots, at a rate per spot with a cap.
 
-Dead trees (1.7.0): "Dead tree" and "Dying tree" are dead trees by name. The game also calls many bare trees just
-"Tree" (the Wilderness's, Morytania's), so a plain "Tree" is checked once per object id against its model. Read
-from the game's own models, every living "Tree" has a textured canopy or green faces, and every bare one is brown
-or grey bark with no texture. So a tree is alive when at least 3% of the faces it draws are textured or have a hue
-of 9 or more (yellow, green and on round) at saturation 2 or more. A bare tree with 15% or more light grey faces is
-snowy and gives off nothing; any other bare tree is haunted. A "Dead tree" under snow is skipped the same way. A
-"Pine tree" is checked too (1.9.2), as bare trunks and stumps by the Chasm of Fire share the name: it drops leaves only
-with needles on it and at least a tile tall, and otherwise, or under snow, gives off nothing, not even wisps. The
-game keeps a model's unlit colours only while a GPU plugin asks for them, so without one the lit colours are read:
-lighting keeps hue and saturation, so leaves are still found, but snow isn't looked for. A model with no colours yet
-counts as alive and is read again next survey. Each dead tree gives off about 0.3 will-o'-wisps, 0.15
+Bare trees (1.11.2, World #6): the game names many bare trees like living ones, so every tree not named dead is checked
+against its model, once per id (the one it shows now, as farm patches change) and face count. A leaf is a face with a
+texture, or with a hue of 9 or more (yellow, green and on round) at saturation 2 or more. At least 10% of the faces
+above 40% of its height must be leaves, so grass at its foot doesn't count, and it must stand a tile tall. Maples and
+crystal trees have red or blue leaves, so with their names the height is enough. `TreeKinds` lists the ids this still
+gets wrong. A bare tree gives off nothing, not even wisps. The game keeps unlit colours only while a GPU plugin asks
+for them; the lit ones used otherwise keep hue and saturation, so leaves are found, but snow isn't looked for. A tree
+with no colours yet drops nothing and is read again next survey. An object that stands still is its own model, and
+`getModel()` gives null for it.
+
+Dead trees (1.7.0): "Dead tree" and "Dying tree" are haunted by name, but give off nothing under snow.
+Each dead tree gives off about 0.3 will-o'-wisps, 0.15
 dry leaves and 0.4 grave mist puffs a second (capped at 3, 2 and 4). A wisp wanders like a firefly for 5 to 8
 seconds and is drawn as a pulsing glow with a flame tip, bobbing a few pixels.
 
@@ -238,7 +245,8 @@ the river behind them.
 | `Footsteps.java` | Walkers for you and others; plays steps and shore ripples. |
 | `Caves.java` | Knows whether you're underground; spawns drips, bats, fish and floor mist there. |
 | `Ambience.java` | Surveys nearby ground; spawns snow, wisps, pollen, embers, glints, ash, butterflies, swamp life, dust and breath. |
-| `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name ("Tree"s and "Pine tree"s by shape too); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
+| `Scenery.java` | Finds trees, dead trees, fires, fountains and fungus near you by name (living trees by shape too); spawns leaves, wisps, grave mist, smoke, sparks, mist, spores and torch dust. |
+| `TreeKinds.java` | The tree ids whose name or colours say the wrong thing. |
 | `Water.java` | Where the water is in a fountain's model. |
 | `Weather.java` | Regions, climates and the hourly fronts; fades between skies; spawns rain around you, off roofed tiles. |
 | `Marks.java` | Footprints and ripples on the ground, capped and fading. |

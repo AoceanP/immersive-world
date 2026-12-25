@@ -70,13 +70,13 @@ public enum TreeLook
 		return field.pick(colours);
 	}
 
-	/** How many pieces it drops for each leaf a plain tree drops: needles a few more, fronds few. */
+	/** How many pieces it drops for each leaf a plain tree drops: a few less needles, and few fronds. */
 	public double plenty()
 	{
 		switch (drop)
 		{
 			case NEEDLES:
-				return 1.3;
+				return 0.8;
 			case SPRIG:
 				return 1.5;
 			case FROND:

@@ -91,6 +91,8 @@ class WorldOverlay extends Overlay
 	private static final double VIEW_RING_STEP = 2 * Ground.TILE_SIZE;
 	/** How many directions each ring is looked along. */
 	private static final int VIEW_DIRECTIONS = 24;
+	/** How many flat strips the sky tint is drawn in; a smooth blend over the whole view costs far more. */
+	private static final int VEIL_BANDS = 96;
 	/** How fast the rain's reach shrinks back towards a nearer edge, as a share of the gap a second. */
 	private static final double REACH_EASE = 1.5;
 	/** A ground spot counts as on screen this many pixels past the canvas, so rain never stops short of its edge. */
@@ -624,7 +626,7 @@ class WorldOverlay extends Overlay
 
 	/**
 	 * WHAT: Removes every particle and mark, in both looks.
-	 * FUNCTION: Clears the lists, the HD world, the frame clock and the rain's reach.
+	 * FUNCTION: Clears the lists, the HD world, what can hide them, the frame clock and the rain's reach.
 	 * WHY: For logging out, hopping or a new area, where old positions mean nothing.
 	 * PRE: Client thread.
 	 * POST: Nothing is drawn until new effects start.
@@ -636,6 +638,7 @@ class WorldOverlay extends Overlay
 		particles.clear();
 		marks.clear();
 		hdWorld.clear();
+		occlusion.clear();
 		lastNanos = 0;
 		rainReach = 0;
 	}
@@ -764,6 +767,7 @@ class WorldOverlay extends Overlay
 		boolean empty = particles.getLive().isEmpty() && marks.getLive().isEmpty() && hdWorld.isEmpty();
 		if (!outlines && empty && !weather.showing())
 		{
+			occlusion.clear();
 			return null;
 		}
 		int reach = weather.isRaining()
@@ -1651,10 +1655,11 @@ class WorldOverlay extends Overlay
 	/**
 	 * WHAT: Tints the sky while rain falls, with a paler far curtain of rain haze.
 	 * FUNCTION: With Sky tint on while rain falls (not over snow, where none does), takes Weather.veil() (halved on a
-	 * roofed tile, capped in a PvP area) and fills the game's view with a top-to-bottom gradient: the sky's colour at
-	 * that strength at the top, Weather.CURTAIN_COLOUR at Weather.CURTAIN_SHARE of it at Weather.CURTAIN_STOP down,
-	 * and the sky's colour at Weather.VEIL_BOTTOM_SHARE of it at the bottom.
+	 * roofed tile, capped in a PvP area) and fills the game's view with VEIL_BANDS flat bands that blend from the sky's
+	 * colour at that strength at the top, through Weather.CURTAIN_COLOUR at Weather.CURTAIN_SHARE of it at
+	 * Weather.CURTAIN_STOP down, to the sky's colour at Weather.VEIL_BOTTOM_SHARE of it at the bottom.
 	 * WHY: Rain under a bright sky looks pasted on; a darker sky with haze in the distance makes it feel like weather.
+	 * Java's own gradient took over twice as long to paint (World #8).
 	 * PRE: Client thread, while rendering; hereX and hereY are this frame's.
 	 * POST: The view may be tinted; guardedDraw() puts back the paint.
 	 * RETURN: Nothing.
@@ -1675,17 +1680,26 @@ class WorldOverlay extends Overlay
 		}
 		int left = client.getViewportXOffset();
 		int upper = client.getViewportYOffset();
-		float[] stops =
+		int sky = weather.veilColour();
+		int from = 0;
+		for (int band = 0; band < VEIL_BANDS; band++)
 		{
-			0f, Weather.CURTAIN_STOP, 1f
-		};
-		Color[] colours =
-		{
-			colour(weather.veilColour(), top), colour(Weather.CURTAIN_COLOUR, top * Weather.CURTAIN_SHARE),
-			colour(weather.veilColour(), top * Weather.VEIL_BOTTOM_SHARE)
-		};
-		g.setPaint(new LinearGradientPaint(left, upper, left, upper + height, stops, colours));
-		g.fillRect(left, upper, width, height);
+			int to = height * (band + 1) / VEIL_BANDS;
+			double down = (band + 0.5) / VEIL_BANDS;
+			g.setColor(veilAt(down, sky, top));
+			g.fillRect(left, upper + from, width, to - from);
+			from = to;
+		}
+	}
+
+	/** The tint this far down the view: the sky's colour at the top, haze at the curtain, thin sky at the bottom. */
+	static Color veilAt(double down, int sky, double top)
+	{
+		boolean above = down < Weather.CURTAIN_STOP;
+		double share = above ? down / Weather.CURTAIN_STOP : (1 - down) / (1 - Weather.CURTAIN_STOP);
+		double edge = above ? 1 : Weather.VEIL_BOTTOM_SHARE;
+		return colour(Glow.blend(sky, Weather.CURTAIN_COLOUR, share),
+			top * (edge + (Weather.CURTAIN_SHARE - edge) * share));
 	}
 
 	/**

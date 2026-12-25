@@ -273,7 +273,7 @@ public class HdWorldTest
 			trees.add(new Scenery.Spot(Scenery.Source.TREE, SPOT, SPOT, 300, 0, 0, detail));
 			plenty += detail.look.plenty();
 		}
-		assertTrue(TreeLook.PINE.plenty() > TreeLook.OAK.plenty() && TreeLook.OAK.plenty() > TreeLook.PALM.plenty());
+		assertTrue(TreeLook.OAK.plenty() > TreeLook.PINE.plenty() && TreeLook.PINE.plenty() > TreeLook.PALM.plenty());
 		assertSame(trees.get(0), HdWorld.leafiest(trees, 0));
 		assertSame(trees.get(0), HdWorld.leafiest(trees, TreeLook.PINE.plenty() - EXACT_MATCH));
 		assertSame(trees.get(1), HdWorld.leafiest(trees, TreeLook.PINE.plenty()));

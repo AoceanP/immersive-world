@@ -31,11 +31,12 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import net.runelite.api.Model;
 import net.runelite.api.Renderable;
 import org.junit.Test;
@@ -91,8 +92,8 @@ public class SceneryTest
 	/** A hundred faces, so a count of them is a percentage. */
 	private static final int HUNDRED_FACES = 100;
 	/** Canopies just either side of LEAFY_SHARE and SNOW_SHARE, out of HUNDRED_FACES. */
-	private static final int JUST_LEAFY = 3;
-	private static final int NOT_LEAFY = 2;
+	private static final int JUST_LEAFY = 10;
+	private static final int NOT_LEAFY = 9;
 	private static final int JUST_SNOWY = 15;
 	private static final int NOT_SNOWY = 14;
 	/** A face count larger than the model's colour lists. */
@@ -185,7 +186,7 @@ public class SceneryTest
 
 	/**
 	 * WHAT: Only a standing pine with needles drops leaves.
-	 * FUNCTION: Checks pineOf() for a tall pine with needles, one just tall enough, a low stump with ferns, and bare
+	 * FUNCTION: Checks leafyOf() for a tall pine with needles, one just tall enough, a low stump with ferns, and bare
 	 * and snowy trunks, which give off nothing at all.
 	 * WHY: Leaves fell from the bare pine trunks by the Chasm of Fire (World #1).
 	 * PRE: None.
@@ -196,18 +197,18 @@ public class SceneryTest
 	@Test
 	public void barePinesGiveOffNothing()
 	{
-		assertSame(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, TALL_PINE));
-		assertSame(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, Scenery.STANDING_PINE));
-		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.TREE, PINE_STUMP));
-		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.DEAD_TREE, TALL_PINE));
-		assertSame(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.NONE, TALL_PINE));
+		assertSame(Scenery.Source.TREE, Scenery.leafyOf("Pine tree", Scenery.Source.TREE, TALL_PINE));
+		assertSame(Scenery.Source.TREE, Scenery.leafyOf("Pine tree", Scenery.Source.TREE, Scenery.STANDING_TREE));
+		assertSame(Scenery.Source.NONE, Scenery.leafyOf("Pine tree", Scenery.Source.TREE, PINE_STUMP));
+		assertSame(Scenery.Source.NONE, Scenery.leafyOf("Pine tree", Scenery.Source.DEAD_TREE, TALL_PINE));
+		assertSame(Scenery.Source.NONE, Scenery.leafyOf("Pine tree", Scenery.Source.NONE, TALL_PINE));
 	}
 
 	/**
 	 * WHAT: Trees that share a name are told apart by their shape.
-	 * FUNCTION: Asks sourceFor() about a living, a bare and a cut "Pine tree", a bare "Tree" and a bare "Oak tree",
-	 * each with its own id.
-	 * WHY: Only "Tree" and "Pine tree" are names the game also gives to bare trunks.
+	 * FUNCTION: Asks sourceFor() about living, bare and cut trees of several names, one with ferns at its foot and one
+	 * that can't be read.
+	 * WHY: The game gives bare trunks the names of living trees, and leaves fell from them (World #6).
 	 * PRE: None.
 	 * POST: Nothing changes.
 	 * RETURN: Nothing.
@@ -221,8 +222,34 @@ public class SceneryTest
 		assertSame(Scenery.Source.TREE, sourceOf("Pine tree", living, TALL_PINE));
 		assertSame(Scenery.Source.NONE, sourceOf("Pine tree", bare, TALL_PINE));
 		assertSame(Scenery.Source.NONE, sourceOf("Pine tree", living, PINE_STUMP));
-		assertSame(Scenery.Source.DEAD_TREE, sourceOf("Tree", bare, TALL_PINE));
-		assertSame(Scenery.Source.TREE, sourceOf("Oak tree", bare, TALL_PINE));
+		assertSame(Scenery.Source.NONE, sourceOf("Tree", bare, TALL_PINE));
+		assertSame(Scenery.Source.NONE, sourceOf("Oak tree", bare, TALL_PINE));
+		assertSame("red leaves", Scenery.Source.TREE, sourceOf("Maple tree", bare, TALL_PINE));
+		FakeTree ferns = tree(BROWN_BARK, LEAF_GREEN);
+		ferns.footFrom = TREE_FACES - CANOPY_FACES;
+		assertSame("ferns at the foot aren't leaves", Scenery.Source.NONE, sourceOf("Pine tree", ferns, TALL_PINE));
+		assertSame("can't be read, so nothing falls", Scenery.Source.NONE,
+			new Scenery(null).sourceFor("Tree", FIRST_ID, null));
+	}
+
+	/** A still object is its own model and gives none when asked, so every still tree counted as living (World #6). */
+	@Test
+	public void stillAndMovingTreesAreReadAlike()
+	{
+		Model bare = tree(BROWN_BARK, BROWN_BARK).model();
+		Model leafy = tree(BROWN_BARK, LEAF_GREEN).model();
+		assertSame(null, bare.getModel());
+		for (String name : List.of("Tree", "Pine tree", "Oak tree"))
+		{
+			for (Renderable shown : List.of(bare, Fakes.standing(bare, 883)))
+			{
+				assertSame(name, Scenery.Source.NONE, new Scenery(null).sourceFor(name, FIRST_ID, shown));
+			}
+			for (Renderable shown : List.of(leafy, Fakes.standing(leafy, 20)))
+			{
+				assertSame(name, Scenery.Source.TREE, new Scenery(null).sourceFor(name, FIRST_ID, shown));
+			}
+		}
 	}
 
 	/**
@@ -295,8 +322,8 @@ public class SceneryTest
 
 	/**
 	 * WHAT: A tree's shape is read once, but only once there's something to read.
-	 * FUNCTION: Asks shapeFor() about an object with no model, then one with no colours, and checks each counts as a
-	 * TREE but is read again later; then checks a good read sticks even if the model changes.
+	 * FUNCTION: Asks shapeFor() about an object with no model, then one with no colours, and checks each gives nothing
+	 * and is read again later; then checks a good read sticks until the id shows a model with other faces.
 	 * WHY: Trees load in over a few ticks, and the GPU plugin may be turned on later; an early guess mustn't stick.
 	 * PRE: None.
 	 * POST: Nothing changes.
@@ -307,12 +334,14 @@ public class SceneryTest
 	public void shapesAreReadOnceLoaded()
 	{
 		Scenery scenery = new Scenery(null);
-		assertSame(Scenery.Source.TREE, scenery.shapeFor(FIRST_ID, null));
+		assertSame(null, scenery.shapeFor(FIRST_ID, null));
 		assertSame(Scenery.Source.DEAD_TREE, scenery.shapeFor(FIRST_ID, holding(tree(BROWN_BARK, BROWN_BARK))));
 		assertSame(Scenery.Source.DEAD_TREE, scenery.shapeFor(FIRST_ID, holding(tree(BROWN_BARK, LEAF_GREEN))));
+		FakeTree grown = new FakeTree(TREE_FACES * 2, CANOPY_FACES * 2, BROWN_BARK, LEAF_GREEN);
+		assertSame(Scenery.Source.TREE, scenery.shapeFor(FIRST_ID, holding(grown)));
 		FakeTree blank = tree(BROWN_BARK, BROWN_BARK).litOnly();
 		blank.lit = null;
-		assertSame(Scenery.Source.TREE, scenery.shapeFor(SECOND_ID, holding(blank)));
+		assertSame(null, scenery.shapeFor(SECOND_ID, holding(blank)));
 		assertSame(Scenery.Source.DEAD_TREE, scenery.shapeFor(SECOND_ID, holding(tree(BROWN_BARK, BROWN_BARK))));
 	}
 
@@ -615,8 +644,8 @@ public class SceneryTest
 
 	/**
 	 * WHAT: An object whose model is a made-up tree.
-	 * FUNCTION: standing() with no height.
-	 * WHY: shapeFor() reads the model through the object, as it does in the game, and never asks its height.
+	 * FUNCTION: standing() as tall as TALL_PINE.
+	 * WHY: Most tests don't mind how tall it is.
 	 * PRE: tree isn't null.
 	 * POST: Nothing changes.
 	 * RETURN: the object
@@ -624,14 +653,13 @@ public class SceneryTest
 	 */
 	private static Renderable holding(FakeTree tree)
 	{
-		return standing(tree, 0);
+		return standing(tree, TALL_PINE);
 	}
 
 	/**
 	 * WHAT: An object of a height whose model is a made-up tree.
-	 * FUNCTION: A Renderable that answers getModel() with the tree's model, getModelHeight() with the height and null
-	 * to everything else.
-	 * WHY: pineOf() goes by the height too.
+	 * FUNCTION: Makes the tree that tall and gives its model, which gives null when asked for a model itself.
+	 * WHY: That's what an object that stands still is in the game.
 	 * PRE: tree isn't null.
 	 * POST: Nothing changes.
 	 * RETURN: the object
@@ -639,13 +667,8 @@ public class SceneryTest
 	 */
 	private static Renderable standing(FakeTree tree, int height)
 	{
-		Map<String, Object> answers = Map.of("getModel", tree.model(), "getModelHeight", height);
-		Class<?>[] types =
-		{
-			Renderable.class
-		};
-		return (Renderable) Proxy.newProxyInstance(SceneryTest.class.getClassLoader(), types,
-			(proxy, method, args) -> answers.get(method.getName()));
+		tree.height = height;
+		return tree.model();
 	}
 
 	/**
@@ -666,6 +689,9 @@ public class SceneryTest
 		final int[] shown;
 		byte[] transparencies;
 		int faceCount;
+		int height = TALL_PINE;
+		// Faces from this index on lie at the foot of the tree.
+		int footFrom = Integer.MAX_VALUE;
 		// Which faces are the canopy: the last ones, from this index on.
 		private final int canopyFrom;
 
@@ -784,6 +810,18 @@ public class SceneryTest
 			{
 				switch (method.getName())
 				{
+					case "getVerticesCount":
+						return shown.length;
+					case "getVerticesY":
+						float[] up = new float[shown.length];
+						Arrays.fill(up, -height);
+						Arrays.fill(up, Math.min(footFrom, up.length), up.length, -height / 10f);
+						return up;
+					case "getFaceIndices1":
+					case "getFaceIndices2":
+					case "getFaceIndices3":
+						// Each face is a single corner, as only its height matters.
+						return IntStream.range(0, shown.length).toArray();
 					case "getUnlitFaceColors":
 						return unlit;
 					case "getFaceColors1":
@@ -816,5 +854,11 @@ public class SceneryTest
 	private static short hsl(int hue, int saturation, int lightness)
 	{
 		return (short) (hue << HUE_SHIFT | saturation << SATURATION_SHIFT | lightness);
+	}
+
+	/** A living tree's model. */
+	static Model leafyModel()
+	{
+		return tree(BROWN_BARK, LEAF_GREEN).model();
 	}
 }

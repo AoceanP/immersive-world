@@ -66,8 +66,8 @@ Weather fades in and out over about forty seconds. After a teleport you arrive i
 
 The plugin also looks at the objects near you every game tick: trees, dead trees, fires, fountains and fungus.
 
-- **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Stumps and broken trees stay bare.
-- **Haunted dead trees:** pale will-o'-wisps drift around dead and bare trees, pulsing and bobbing as they go, while a few dry grey leaves fall and cold mist hugs the roots. Bare trees the game simply calls "Tree", like the ones in the Wilderness, are spotted by their shape, so they no longer drop green leaves.
+- **Falling leaves:** leaves tumble and sway down from the trees around you. Each tree drops its own colour: maples go orange and gold, willows pale green, yews dark green and magic trees a pale blue. Bare trees, stumps and broken trees drop nothing: each tree is checked by its shape, or its id where that misleads, as the game often gives bare ones the same name.
+- **Haunted dead trees:** pale will-o'-wisps drift around dead trees, pulsing and bobbing as they go, while a few dry grey leaves fall and cold mist hugs the roots.
 - **Fire smoke:** fires, torches and braziers send up grey smoke that grows as it rises, with sparks that flicker out. Unlit ones stay quiet, and a fireplace only smokes while its fire is burning.
 - **Fountain mist:** fountains and waterfalls throw off a soft mist and a spatter of droplets. A fountain's start right on its water, and dry ones give off nothing.
 - **Butterflies:** over grassland, butterflies wander in lazy curves and flap as they go.

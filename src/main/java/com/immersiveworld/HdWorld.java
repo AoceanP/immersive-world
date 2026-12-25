@@ -608,9 +608,9 @@ final class HdWorld implements Weather.Shower
 
 	/**
 	 * WHAT: What falls from living trees: each one's own leaves, and drips in the wet.
-	 * FUNCTION: Trees with needles drop many and palms few, so each tree counts for its look's plenty(), and is
+	 * FUNCTION: Needles fall a bit less and fronds far less, so each tree counts for its look's plenty(), and is
 	 * picked that often. Leaves come with the gusts.
-	 * WHY: A pine sheds a steady rain of needles; a palm lets go of a frond now and then.
+	 * WHY: A pine sheds needles in ones and twos; a palm lets go of a frond now and then.
 	 * PRE: As scenery().
 	 * POST: Things may be added.
 	 * RETURN: Nothing.

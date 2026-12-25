@@ -28,6 +28,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import java.awt.Color;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -468,5 +469,22 @@ public class WeatherTest
 				NORMAL_SIZE);
 			particles.update(FRAME_SECONDS);
 		}
+	}
+
+	/** The sky tint goes from the sky's colour to the haze and back, as strong at each as Weather says. */
+	@Test
+	public void theSkyTintBlendsThroughTheHaze()
+	{
+		int sky = 0x203040;
+		double strength = 0.4;
+		Color top = WorldOverlay.veilAt(0, sky, strength);
+		Color between = WorldOverlay.veilAt(Weather.CURTAIN_STOP / 2, sky, strength);
+		Color haze = WorldOverlay.veilAt(Weather.CURTAIN_STOP, sky, strength);
+		assertEquals(sky, top.getRGB() & 0xFFFFFF);
+		assertEquals(Weather.CURTAIN_COLOUR & 0xFFFFFF, haze.getRGB() & 0xFFFFFF);
+		assertEquals((top.getAlpha() + haze.getAlpha()) / 2, between.getAlpha(), 1);
+		assertEquals(255 * strength, top.getAlpha(), 1);
+		assertEquals(255 * strength * Weather.CURTAIN_SHARE, haze.getAlpha(), 1);
+		assertEquals(255 * strength * Weather.VEIL_BOTTOM_SHARE, WorldOverlay.veilAt(1, sky, strength).getAlpha(), 1);
 	}
 }

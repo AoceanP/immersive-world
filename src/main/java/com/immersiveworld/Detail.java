@@ -61,7 +61,7 @@ final class Detail
 	static final double HEARTH_FLAME = 0.35;
 	/** Words in the names of trees with needles, and of tropical trees whose leaves are fronds. */
 	private static final List<String> NEEDLE_WORDS =
-		List.of("pine", "evergreen", "cypress", "juniper", "wintumber");
+		List.of("pine", "evergreen", "cypress", "juniper", "wintumber", "strangled");
 	private static final List<String> TROPICAL_WORDS = List.of("banana", "tropical");
 
 	/** What it drops, for a tree. */
@@ -87,6 +87,12 @@ final class Detail
 		this.wide = wide;
 		this.flame = flame;
 		this.size = size;
+	}
+
+	/** The same, for a tree that drops something else than its name says. */
+	Detail dropping(TreeLook other)
+	{
+		return other == look ? this : new Detail(other, wide, flame, size);
 	}
 
 	/**

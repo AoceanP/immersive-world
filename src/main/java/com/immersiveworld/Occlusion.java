@@ -24,6 +24,7 @@
  */
 package com.immersiveworld;
 
+import com.immersiveworld.hd.Seen;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -57,7 +58,7 @@ import net.runelite.api.model.Jarvis;
  * FUNCTION:
  * 1. collect() runs once a frame. Within a little past the scenery's reach of you (or the rain's while it rains, up
  *    to MAX_OCCLUDER_RADIUS), it keeps the shape on screen
- *    and the distance from the camera of:
+ *    and the distance from the camera of (past the scenery's reach, in FAR_SLICES slices, gathered in turn):
  *    - every wall, wall decoration, game object and floor tile on the floors above yours while the game is
  *      drawing them, and every wall, wall decoration and game object on yours, so roofs and the tops of
  *      tall buildings count;
@@ -78,12 +79,16 @@ import net.runelite.api.model.Jarvis;
  * walls, roofs, cliffs and boats. One distance per object let effects leak past tree canopies, pillars, roofs and
  * walls on a tile's edge; the surface under each point is what the camera really sees.
  * PRE: Client thread, while rendering.
- * POST: Remembers this frame's occluders.
+ * POST: Remembers this frame's occluders, and far ones from the last few frames.
  * RETURN: Not applicable.
  * THROWS: Not applicable; see each method.
  */
 final class Occlusion
 {
+	/** How many frames it takes to go round everything far away once. */
+	static final int FAR_SLICES = 8;
+	/** The pass that gathers what's near you, which is done every frame; the others are the slices. */
+	private static final int NEAR_PASS = -1;
 	/** The least far out walls, objects and ground are looked at, in tiles. */
 	static final int OCCLUDER_RADIUS = 8;
 	/** How many tiles past the scenery's reach they are looked at, so the furthest effects can still be hidden. */
@@ -373,13 +378,37 @@ final class Occlusion
 		}
 	}
 
+	/**
+	 * One slice of what's far away, with the camera it was gathered with. It's checked with that camera until it's
+	 * gathered again, as old places on screen let rain through walls while the camera turned.
+	 */
+	private final class Slice
+	{
+		final List<Occluder> occluders = new ArrayList<>();
+		final GameEye eye = new GameEye(client, Occlusion.this);
+		/** Whether the camera hasn't moved since. */
+		boolean still;
+	}
+
 	private final Client client;
 	/** This frame's occluders. */
 	private final List<Occluder> occluders = new ArrayList<>();
-	/** The camera's position this frame, in local units; z is its height, smaller is higher. */
-	private double cameraX;
-	private double cameraY;
-	private double cameraZ;
+	/** What's far away, by which slice of columns it stands in; one slice is gathered anew each frame. */
+	private final List<Slice> far = new ArrayList<>();
+	/** Where keep() puts things. */
+	private List<Occluder> into = occluders;
+	/** The slice gathered last. */
+	private int slice;
+	/** Your floor, the highest one drawn, the near reach and the corner of the map they were gathered with. */
+	private List<Integer> farPlace = List.of();
+	/** How far out they reached last frame. When that grows they're gathered again; when it shrinks they still do. */
+	private int farReach;
+	/** This frame's camera, and the one distances are taken from: an older one while a far slice is checked. */
+	private final GameEye now;
+	private GameEye camera;
+	/** Where a spot and a model's corner show to that camera. */
+	private final Seen seen = new Seen();
+	private final Seen corner = new Seen();
 	/** The canvas this frame; a shape that misses it can't hide anything that is drawn. */
 	private final Rectangle canvas = new Rectangle();
 	/** The view and floor this frame, for the ground height under an effect. */
@@ -404,6 +433,8 @@ final class Occlusion
 	Occlusion(Client client)
 	{
 		this.client = client;
+		now = new GameEye(client, this);
+		camera = now;
 	}
 
 	/**
@@ -412,21 +443,20 @@ final class Occlusion
 	 * tiles, plus OCCLUDER_SPARE, at least OCCLUDER_RADIUS and at most MAX_OCCLUDER_RADIUS) and the highest floor
 	 * the game is drawing, then keeps the walls and objects on each floor from yours up to that one, the floor tiles
 	 * above yours, the raised ground on yours, and the boats nearby. Higher floors are walked too, for the tiles the
-	 * game still draws there (see collectLevel()). Past near tiles, low walls and
-	 * objects are left out.
+	 * game still draws there (see collectLevel()). Past near tiles, low walls and objects are left out, and only one
+	 * of FAR_SLICES slices is gathered, unless others are outdated.
 	 * WHY: Once a frame is enough; every effect is then tested against the same list. Rain covers about ten times the
-	 * ground the scenery does, and gathering every fence and flower out there took longer than drawing the rain.
+	 * ground the scenery does, and gathering all of that every frame took longer than drawing the rain (World #8).
 	 * PRE: Client thread, while rendering; view is the top-level view and isn't null.
-	 * POST: The occluders are replaced.
+	 * POST: The near occluders and at least one slice of the far ones are replaced.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
 	void collect(WorldView view, int plane, int sceneX, int sceneY, int reach, int near)
 	{
 		occluders.clear();
-		cameraX = client.getCameraX();
-		cameraY = client.getCameraY();
-		cameraZ = client.getCameraZ();
+		camera = now;
+		now.aim(view, plane, sceneX * Ground.TILE_SIZE, sceneY * Ground.TILE_SIZE);
 		canvas.setBounds(0, 0, client.getCanvasWidth(), client.getCanvasHeight());
 		this.view = view;
 		this.plane = plane;
@@ -435,23 +465,86 @@ final class Occlusion
 		Tile[][][] tiles = scene == null ? null : scene.getTiles();
 		if (tiles == null || plane < 0 || plane >= tiles.length)
 		{
+			far.clear();
 			return;
 		}
 		int radius = Math.min(MAX_OCCLUDER_RADIUS, Math.max(OCCLUDER_RADIUS, reach + OCCLUDER_SPARE));
 		int close = Math.min(radius, Math.max(OCCLUDER_RADIUS, near + OCCLUDER_SPARE));
-		int cameraTileX = (int) Math.floor(cameraX / Ground.TILE_SIZE);
-		int cameraTileY = (int) Math.floor(cameraY / Ground.TILE_SIZE);
+		int cameraTileX = (int) Math.floor(now.cameraX / Ground.TILE_SIZE);
+		int cameraTileY = (int) Math.floor(now.cameraY / Ground.TILE_SIZE);
 		boolean roofsHidden = client.getVarbitValue(VarbitID.OPTION_HIDE_ROOFTOPS) != 0
 			|| scene.getRoofRemovalMode() != 0;
 		int top = roofsHidden ? plane
 			: topLevel(view.getTileSettings(), plane, tiles.length, sceneX, sceneY, cameraTileX, cameraTileY);
+		into = occluders;
+		collectPass(tiles, scene, top, sceneX, sceneY, radius, close, NEAR_PASS);
+		collectBoats(view, sceneX, sceneY, radius);
+		collectFar(tiles, scene, top, sceneX, sceneY, radius, close);
+	}
+
+	/** Gathers the next slice of what's far away, and every one that's outdated: see farPlace and GameEye. */
+	private void collectFar(Tile[][][] tiles, Scene scene, int top, int sceneX, int sceneY, int radius, int close)
+	{
+		if (radius <= close)
+		{
+			far.clear();
+			return;
+		}
+		List<Integer> place = List.of(plane, top, close, view.getBaseX(), view.getBaseY());
+		if (!place.equals(farPlace) || radius > farReach)
+		{
+			far.clear();
+			farPlace = place;
+		}
+		farReach = radius;
+		while (far.size() < FAR_SLICES)
+		{
+			far.add(new Slice());
+		}
+		slice = (slice + 1) % FAR_SLICES;
+		// What's a little off screen counts too, as it may be on screen before its slice's next turn.
+		int spareX = canvas.width / 2;
+		int spareY = canvas.height / 2;
+		canvas.grow(spareX, spareY);
+		for (int i = 0; i < FAR_SLICES; i++)
+		{
+			Slice part = far.get(i);
+			if (i == slice || part.eye.isOutdated(now))
+			{
+				into = part.occluders;
+				into.clear();
+				part.eye.aim(view, plane, sceneX * Ground.TILE_SIZE, sceneY * Ground.TILE_SIZE);
+				collectPass(tiles, scene, top, sceneX, sceneY, radius, close, i);
+			}
+			part.still = part.eye.matches(now);
+		}
+		canvas.grow(-spareX, -spareY);
+		into = occluders;
+	}
+
+	/** Gathers every floor's near things, or one slice of its far ones. */
+	private void collectPass(Tile[][][] tiles, Scene scene, int top, int sceneX, int sceneY, int radius, int close,
+		int part)
+	{
 		for (int level = plane; level < tiles.length; level++)
 		{
 			collectLevel(tiles[level], view.getTileSettings(), level, top, level > plane, sceneX, sceneY, radius,
-				close);
+				close, part);
 		}
-		collectGround(view, scene, plane, sceneX, sceneY, radius);
-		collectBoats(view, sceneX, sceneY, radius);
+		collectGround(view, scene, plane, sceneX, sceneY, radius, close, part);
+	}
+
+	/** The first column of a pass from this one on. The near pass has every column, and a slice each FAR_SLICES-th. */
+	private static int firstColumn(int from, int part)
+	{
+		return part == NEAR_PASS ? from : from + Math.floorMod(part - from, FAR_SLICES);
+	}
+
+	/** Whether a tile is as near as its pass asks. Those at close are in both, so none is missed when you step. */
+	private static boolean inPass(int x, int y, int sceneX, int sceneY, int close, int part)
+	{
+		int away = Math.max(Math.abs(x - sceneX), Math.abs(y - sceneY));
+		return part == NEAR_PASS ? away <= close : away >= close;
 	}
 
 	/**
@@ -491,32 +584,35 @@ final class Occlusion
 
 	/**
 	 * WHAT: Keeps the walls and objects on one floor within the radius, and its floor tiles when it's above yours.
-	 * FUNCTION: Walks the tiles within radius of (sceneX, sceneY). Each tile the game is drawing (isDrawn()) goes
-	 * to collectTile() and keepLaid(), with the tile under it when it's a bridge, and on a floor above yours each
-	 * floored one is also kept through keepTile(). Tiles further than close go to collectTall() instead, and
-	 * keep only their floors.
+	 * FUNCTION: Walks its pass: the tiles within close of (sceneX, sceneY), or a slice's columns from there out to
+	 * radius. Each tile the game is drawing (isDrawn()) goes to collectTile() and keepLaid(), with the tile under it
+	 * when it's a bridge, and on a floor above yours each floored one is also kept through keepTile(). A slice's tiles
+	 * go to collectTall() instead, and only their floors are kept as well.
 	 * WHY: The same walk serves every floor drawn; flat roofs and upper floors are floor tiles, not objects. Under a
 	 * bridge the game moves the deck down a floor and hangs the real ground, with its walls and objects, below it, so
 	 * the walls of flooded caves and the hulls of moored ships are only found there.
 	 * PRE: Client thread, while rendering; level isn't null; top is the highest floor the game is drawing; settings
-	 * may be null.
+	 * may be null; part is NEAR_PASS or a slice.
 	 * POST: Occluders may be added.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
 	private void collectLevel(Tile[][] level, byte[][][] settings, int floor, int top, boolean above, int sceneX,
-		int sceneY, int radius, int close)
+		int sceneY, int radius, int close, int part)
 	{
-		int fromX = Math.max(0, sceneX - radius);
-		int fromY = Math.max(0, sceneY - radius);
-		for (int x = fromX; x <= sceneX + radius && x < level.length; x++)
+		int reach = part == NEAR_PASS ? close : radius;
+		int fromX = Math.max(0, sceneX - reach);
+		int fromY = Math.max(0, sceneY - reach);
+		int step = part == NEAR_PASS ? 1 : FAR_SLICES;
+		for (int x = firstColumn(fromX, part); x <= sceneX + reach && x < level.length; x += step)
 		{
-			for (int y = fromY; y <= sceneY + radius && y < level[x].length; y++)
+			for (int y = fromY; y <= sceneY + reach && y < level[x].length; y++)
 			{
 				Tile tile = level[x][y];
-				if (tile != null && isDrawn(settings, floor, tile.getRenderLevel(), top, x, y))
+				if (tile != null && inPass(x, y, sceneX, sceneY, close, part)
+					&& isDrawn(settings, floor, tile.getRenderLevel(), top, x, y))
 				{
-					if (Math.max(Math.abs(x - sceneX), Math.abs(y - sceneY)) > close)
+					if (part != NEAR_PASS)
 					{
 						collectTall(tile, fromX, fromY, sceneX, sceneY, close);
 						if (above && hasFloor(tile))
@@ -780,7 +876,7 @@ final class Occlusion
 	}
 
 	/**
-	 * WHAT: Keeps the raised ground on your floor within the radius.
+	 * WHAT: Keeps the raised ground on your floor, near you or in one slice of what's far.
 	 * FUNCTION: Keeps each tile with a floor that rises(): a bridge (docks and the like), or one that stands above the
 	 * ground around it.
 	 * WHY: Cliffs, mounds and docks hide what's behind them; flat ground never can, so it's skipped to save work.
@@ -789,16 +885,20 @@ final class Occlusion
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
-	private void collectGround(WorldView view, Scene scene, int plane, int sceneX, int sceneY, int radius)
+	private void collectGround(WorldView view, Scene scene, int plane, int sceneX, int sceneY, int radius,
+		int close, int part)
 	{
 		byte[][][] settings = view.getTileSettings();
 		Tile[][] level = scene.getTiles()[plane];
-		for (int x = Math.max(0, sceneX - radius); x <= sceneX + radius && x < level.length; x++)
+		int reach = part == NEAR_PASS ? close : radius;
+		int step = part == NEAR_PASS ? 1 : FAR_SLICES;
+		for (int x = firstColumn(Math.max(0, sceneX - reach), part); x <= sceneX + reach && x < level.length; x += step)
 		{
-			for (int y = Math.max(0, sceneY - radius); y <= sceneY + radius && y < level[x].length; y++)
+			for (int y = Math.max(0, sceneY - reach); y <= sceneY + reach && y < level[x].length; y++)
 			{
 				Tile tile = level[x][y];
-				if (tile != null && hasFloor(tile) && rises(settings, plane, x, y))
+				if (tile != null && inPass(x, y, sceneX, sceneY, close, part) && hasFloor(tile)
+					&& rises(settings, plane, x, y))
 				{
 					keepTile(tile, plane, null);
 				}
@@ -1080,7 +1180,7 @@ final class Occlusion
 	{
 		if (onCanvas(shape, canvas))
 		{
-			occluders.add(new Occluder(shape, depth, margin, source));
+			into.add(new Occluder(shape, depth, margin, source));
 		}
 	}
 
@@ -1123,7 +1223,8 @@ final class Occlusion
 	 * FUNCTION:
 	 * 1. Takes the model's vertices and faces (its Y is height, so it's passed as the third axis), or the tile's
 	 *    four corners and two triangles. A model with more than MAX_MESH_FACES faces gives up.
-	 * 2. Projects the vertices with Perspective.modelToCanvas(), as the game draws them.
+	 * 2. Projects the vertices with Perspective.modelToCanvas(), as the game draws them. An older slice's are placed
+	 *    with the camera it was gathered with.
 	 * 3. Turns and moves each vertex the same way and keeps its offset from the camera.
 	 * 4. Marks each face drawn unless the game hides it or it's fully see-through.
 	 * WHY: The same steps the game uses keep the mesh exactly on top of what's on screen.
@@ -1179,8 +1280,11 @@ final class Occlusion
 		}
 		int[] screenX = new int[count];
 		int[] screenY = new int[count];
-		Perspective.modelToCanvas(client, view, count, source.x, source.y, source.z, source.orientation, acrossX,
-			acrossY, up, screenX, screenY);
+		if (camera == now)
+		{
+			Perspective.modelToCanvas(client, view, count, source.x, source.y, source.z, source.orientation, acrossX,
+				acrossY, up, screenX, screenY);
+		}
 		double sin = Perspective.SINEF[source.orientation];
 		double cos = Perspective.COSINEF[source.orientation];
 		double[] offsetX = new double[count];
@@ -1188,9 +1292,15 @@ final class Occlusion
 		double[] offsetZ = new double[count];
 		for (int i = 0; i < count; i++)
 		{
-			offsetX[i] = acrossX[i] * cos + acrossY[i] * sin + source.x - cameraX;
-			offsetY[i] = acrossY[i] * cos - acrossX[i] * sin + source.y - cameraY;
-			offsetZ[i] = up[i] + source.z - cameraZ;
+			offsetX[i] = acrossX[i] * cos + acrossY[i] * sin + source.x - camera.cameraX;
+			offsetY[i] = acrossY[i] * cos - acrossX[i] * sin + source.y - camera.cameraY;
+			offsetZ[i] = up[i] + source.z - camera.cameraZ;
+			if (camera != now)
+			{
+				boolean shows = camera.place(offsetX[i], offsetY[i], offsetZ[i], corner);
+				screenX[i] = shows ? (int) corner.getX() : OFF_SCREEN;
+				screenY[i] = shows ? (int) corner.getY() : OFF_SCREEN;
+			}
 		}
 		boolean[] drawn = new boolean[faces];
 		for (int f = 0; f < faces; f++)
@@ -1236,7 +1346,7 @@ final class Occlusion
 	 */
 	private double depthOf(double x, double y)
 	{
-		return Math.hypot(x - cameraX, y - cameraY);
+		return Math.hypot(x - camera.cameraX, y - camera.cameraY);
 	}
 
 	/**
@@ -1258,8 +1368,8 @@ final class Occlusion
 	 * roof, raised ground or boat.
 	 * FUNCTION: For each occluder whose box and shape hold the screen point: when it has a mesh, it hides the
 	 * effect if a drawn face over the point is nearer the camera than the effect by more than its source's margin;
-	 * without one, if the occluder is nearer by more than its own margin. The effect's own distance is worked out
-	 * once, the first time it's needed.
+	 * without one, if the occluder is nearer by more than its own margin. A slice gathered before the camera moved is
+	 * asked where the effect was on screen then.
 	 * WHY: Effects behind walls, roofs, cliffs and boats shouldn't show through them, and effects in front of big
 	 * things (beside a pillar, under a canopy's edge) shouldn't vanish.
 	 * PRE: Called after collect() this frame. (x, y) are local units, z is local units above the ground;
@@ -1269,6 +1379,28 @@ final class Occlusion
 	 * THROWS: Nothing.
 	 */
 	boolean hides(double x, double y, double z, double screenX, double screenY)
+	{
+		if (hides(occluders, x, y, z, screenX, screenY))
+		{
+			return true;
+		}
+		for (Slice slice : far)
+		{
+			camera = slice.still ? now : slice.eye;
+			boolean shows = slice.still || camera.see(x, y, z, seen);
+			boolean hidden = shows && hides(slice.occluders, x, y, z, slice.still ? screenX : seen.getX(),
+				slice.still ? screenY : seen.getY());
+			camera = now;
+			if (hidden)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Whether any of these hides a spot, seen from camera. How far off it is is only worked out when it's needed. */
+	private boolean hides(List<Occluder> occluders, double x, double y, double z, double screenX, double screenY)
 	{
 		double flat = depthOf(x, y);
 		double away = -1;
@@ -1313,7 +1445,7 @@ final class Occlusion
 	{
 		double ground = view == null ? 0
 			: Perspective.getTileHeight(client, new LocalPoint((int) x, (int) y, view), plane);
-		return length(x - cameraX, y - cameraY, ground - z - cameraZ);
+		return length(x - camera.cameraX, y - camera.cameraY, ground - z - camera.cameraZ);
 	}
 
 	/**
@@ -1335,13 +1467,17 @@ final class Occlusion
 	 * FUNCTION: Draws each shape: MESH_OUTLINE when it's tested by its real shape, FLAT_OUTLINE when by one distance.
 	 * WHY: Lets a player (or a bug report) see which things can hide effects and how they're tested.
 	 * PRE: Client thread, while rendering, after collect() this frame.
-	 * POST: The outlines are drawn; every occluder's mesh is built; g's colour is changed.
+	 * POST: The outlines are drawn; every occluder's mesh is built; the far slices are emptied; g's colour is changed.
 	 * RETURN: Nothing.
 	 * THROWS: Nothing.
 	 */
 	void paint(Graphics2D g)
 	{
-		for (Occluder occluder : occluders)
+		List<Occluder> all = new ArrayList<>(occluders);
+		far.forEach(part -> all.addAll(part.occluders));
+		// Outlines are drawn as they are now, so everything far away is gathered again next frame.
+		far.clear();
+		for (Occluder occluder : all)
 		{
 			g.setColor(meshOf(occluder) == null ? FLAT_OUTLINE : MESH_OUTLINE);
 			g.draw(occluder.shape);
@@ -1377,8 +1513,8 @@ final class Occlusion
 	}
 
 	/**
-	 * WHAT: Forgets this frame's occluders.
-	 * FUNCTION: Clears the list.
+	 * WHAT: Forgets every occluder.
+	 * FUNCTION: Clears this frame's and what's far away.
 	 * WHY: Nothing is hidden when there's nothing to draw against.
 	 * PRE: Client thread.
 	 * POST: No occluders.
@@ -1387,6 +1523,7 @@ final class Occlusion
 	 */
 	void clear()
 	{
+		far.clear();
 		occluders.clear();
 		heights = null;
 	}

@@ -141,7 +141,8 @@ public class BridgeTest
 		overlays = new short[Constants.MAX_Z][SCENE_TILES][SCENE_TILES];
 		Scene scene = fake(Scene.class, Map.of("getTiles", tiles, "getOverlayIds", overlays, "getUnderlayIds",
 			new short[Constants.MAX_Z][SCENE_TILES][SCENE_TILES], "getTileShapes",
-			new byte[Constants.MAX_Z][SCENE_TILES][SCENE_TILES]));
+			new byte[Constants.MAX_Z][SCENE_TILES][SCENE_TILES], "getExtendedTileSettings",
+			new byte[Constants.MAX_Z][Constants.EXTENDED_SCENE_SIZE][Constants.EXTENDED_SCENE_SIZE]));
 		IndexedObjectSet<?> none = fake(IndexedObjectSet.class, Map.of("iterator", List.of().iterator()));
 		Map<String, Object> answers = new HashMap<>();
 		answers.put("getScene", scene);
@@ -378,13 +379,50 @@ public class BridgeTest
 		for (int height : Arrays.asList(Occlusion.TALL_HEIGHT, Occlusion.TALL_HEIGHT - 1))
 		{
 			tiles[GROUND_FLOOR][MIDDLE_TILE][MIDDLE_TILE] = fake(Tile.class, holding(flat(WALL_TOP, height)));
-			occlusion.collect(view, GROUND_FLOOR, you, MIDDLE_TILE, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+			for (int frame = 0; frame < Occlusion.FAR_SLICES; frame++)
+			{
+				occlusion.collect(view, GROUND_FLOOR, you, MIDDLE_TILE, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+			}
 			assertEquals(height == Occlusion.TALL_HEIGHT,
 				occlusion.hides(MIDDLE_SPOT, MIDDLE_SPOT, UNDER_DECK, CANVAS_WIDTH / 2.0, CANVAS_HEIGHT / 2.0));
 		}
+		occlusion.clear();
+		assertTrue("the last near tile counts whatever its height", farHidden(you - 1));
+		tiles[GROUND_FLOOR][MIDDLE_TILE][MIDDLE_TILE] = fake(Tile.class,
+			holding(flat(WALL_TOP, Occlusion.TALL_HEIGHT)));
+		occlusion.clear();
+		farHidden(you - 1);
+		assertTrue("nothing is missed when you step away", farHidden(you));
 		assertTrue(Occlusion.isNear(new Point(0, 5), new Point(4, 5), 10, 5, 6));
 		assertFalse(Occlusion.isNear(new Point(0, 5), new Point(3, 5), 10, 5, 6));
 		assertFalse(Occlusion.isNear(new Point(0, 5), null, 10, 5, 6));
+	}
+
+	/** Far floors above yours and raised ground hide what's under them, and stop at once when a roof is taken away. */
+	@Test
+	public void farFloorsHideAndRoofsAreFollowed()
+	{
+		int you = MIDDLE_TILE + Occlusion.OCCLUDER_RADIUS + 1;
+		Map<String, Object> floor = tile();
+		floor.put("getSceneTilePaint", fake(SceneTilePaint.class, Map.of("getNeColor", DRAWN_COLOUR)));
+		tiles[1][MIDDLE_TILE][MIDDLE_TILE] = fake(Tile.class, floor);
+		assertTrue(farHidden(you));
+		settings[GROUND_FLOOR][MIDDLE_TILE][MIDDLE_TILE] = Constants.TILE_FLAG_UNDER_ROOF;
+		assertFalse("the camera is under the roof", farHidden(you));
+		tiles[1][MIDDLE_TILE][MIDDLE_TILE] = null;
+		tiles[GROUND_FLOOR][MIDDLE_TILE][MIDDLE_TILE] = fake(Tile.class, floor);
+		settings[1][MIDDLE_TILE][MIDDLE_TILE] = Constants.TILE_FLAG_BRIDGE;
+		occlusion.clear();
+		assertTrue("a bridge", farHidden(you));
+		occlusion.collect(view, GROUND_FLOOR, you + 5, MIDDLE_TILE, Occlusion.OCCLUDER_RADIUS, 0);
+		assertTrue("the reach grew", farHidden(you + 5));
+	}
+
+	/** Whether the middle tile hides a spot well below it, one frame later, with you in this column. */
+	private boolean farHidden(int you)
+	{
+		occlusion.collect(view, GROUND_FLOOR, you, MIDDLE_TILE, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+		return occlusion.hides(MIDDLE_SPOT, MIDDLE_SPOT, 2 * UNDER_DECK, CANVAS_WIDTH / 2.0, CANVAS_HEIGHT / 2.0);
 	}
 
 	/**

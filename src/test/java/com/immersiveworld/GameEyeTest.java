@@ -30,11 +30,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import com.immersiveworld.hd.Seen;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import net.runelite.api.Client;
 import net.runelite.api.Perspective;
 import net.runelite.api.Point;
+import net.runelite.api.Scene;
+import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import org.junit.Test;
@@ -48,6 +51,12 @@ public class GameEyeTest
 	/** How far around you spots are checked, and how far apart. */
 	private static final int REACH = 900;
 	private static final int STRIDE = 150;
+	/** A wall that's only gathered now and then: its distance in tiles, its height, and the camera's turn a frame. */
+	private static final int WALL_AWAY = 14;
+	private static final int WALL_TALL = 400;
+	private static final double TURN_STEP = 0.01;
+	/** The first frame that gathers the wall's slice on its own. */
+	private static final int WALL_FRAME = (HERE / Ground.TILE_SIZE - 1) % Occlusion.FAR_SLICES;
 	/** The furthest apart the two may be: half a pixel for Perspective's rounding, more for whole-unit CPU maths. */
 	private static final double GPU_SLACK = 0.55;
 	private static final double CPU_SLACK = 3;
@@ -109,6 +118,83 @@ public class GameEyeTest
 		assertTrue(eye.see(HERE + 0.5, HERE, 10.5, next));
 		assertTrue(next.getX() > near.getX() && next.getX() - near.getX() < 1);
 		assertTrue(next.getY() < near.getY() && near.getY() - next.getY() < 1);
+	}
+
+	/** A far wall, gathered now and then, keeps hiding what's behind it and nothing else while the camera turns. */
+	@Test
+	public void farWallsHideWhileTheCameraTurns()
+	{
+		Tile[][][] tiles = new Tile[1][104][104];
+		Scene scene = Fakes.fake(Scene.class, Map.of("getTiles", tiles));
+		WorldView world = Fakes.flatWorld(GROUND_HEIGHT, scene);
+		Map<String, Object> answers = Fakes.camera(world, HERE, HERE, true);
+		Client client = Fakes.client(answers);
+		int you = HERE / Ground.TILE_SIZE;
+		int north = HERE + WALL_AWAY * Ground.TILE_SIZE;
+		tiles[0][you][you + WALL_AWAY] = Fakes.wall(client, world, HERE, north, WALL_TALL);
+		Occlusion occlusion = new Occlusion(client);
+		GameEye eye = new GameEye(client, occlusion);
+		Seen seen = new Seen();
+		for (int frame = 0; frame < Occlusion.FAR_SLICES * 4; frame++)
+		{
+			answers.put("getCameraFpYaw", (float) (frame * TURN_STEP));
+			occlusion.collect(world, 0, you, you, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+			eye.aim(world, 0, HERE, HERE);
+			if (Math.floorMod(frame - WALL_FRAME, Occlusion.FAR_SLICES * 2) < Occlusion.FAR_SLICES - 1)
+			{
+				// Nothing is asked now, so the wall is first looked at closely once the camera has moved on a lot.
+				continue;
+			}
+			for (int across = -STRIDE * 2; across <= STRIDE * 2; across += STRIDE)
+			{
+				assertTrue(eye.see(HERE + across, north + STRIDE, WALL_TALL / 4, seen));
+				assertEquals("behind, frame " + frame + " across " + across, Math.abs(across) < STRIDE * 2,
+					occlusion.hides(HERE + across, north + STRIDE, WALL_TALL / 4, seen.getX(), seen.getY()));
+				assertTrue(eye.see(HERE + across, north - STRIDE, WALL_TALL / 4, seen));
+				assertFalse("in front, frame " + frame,
+					occlusion.hides(HERE + across, north - STRIDE, WALL_TALL / 4, seen.getX(), seen.getY()));
+			}
+		}
+		for (int frame = 0; frame <= Occlusion.FAR_SLICES; frame++)
+		{
+			answers.put("getCameraFpYaw", frame < Occlusion.FAR_SLICES ? (float) Math.PI : 0f);
+			occlusion.collect(world, 0, you, you, Occlusion.MAX_OCCLUDER_RADIUS, 0);
+		}
+		eye.aim(world, 0, HERE, HERE);
+		assertTrue(eye.see(HERE, north + STRIDE, WALL_TALL / 4, seen));
+		assertTrue("turned away for a while and back at once",
+			occlusion.hides(HERE, north + STRIDE, WALL_TALL / 4, seen.getX(), seen.getY()));
+	}
+
+	/** A camera only counts as outdated once it has turned, tilted, zoomed or shifted a lot. */
+	@Test
+	public void bigCameraChangesAreNoticed()
+	{
+		WorldView world = Fakes.flatWorld(GROUND_HEIGHT);
+		Map<String, Object> answers = Fakes.camera(world, HERE, HERE, true);
+		Client client = Fakes.client(answers);
+		GameEye old = new GameEye(client, new Occlusion(client));
+		old.aim(world, 0, HERE, HERE);
+		// What changes, to something still close enough, and to something that isn't.
+		List<List<Object>> changes = List.of(List.of("getCameraFpYaw", 0.3f, 0.4f),
+			List.of("getCameraFpPitch", 0.6f, 0.4f), List.of("getScale", 780, 850),
+			List.of("getViewportXOffset", 90, 110), List.of("getViewportYOffset", 90, 110));
+		for (List<Object> change : changes)
+		{
+			String what = (String) change.get(0);
+			Object was = answers.get(what);
+			for (int i = 1; i < change.size(); i++)
+			{
+				answers.put(what, change.get(i));
+				GameEye now = new GameEye(client, new Occlusion(client));
+				now.aim(world, 0, HERE, HERE);
+				assertEquals(what + " " + change.get(i), i > 1, old.isOutdated(now));
+			}
+			answers.put(what, was);
+		}
+		GameEye stepped = new GameEye(client, new Occlusion(client));
+		stepped.aim(world, 0, HERE + 2 * Ground.TILE_SIZE, HERE);
+		assertTrue(old.isOutdated(stepped));
 	}
 
 	/** If the two ever disagree, RuneLite's answer is used. */

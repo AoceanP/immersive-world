@@ -27,12 +27,22 @@ package com.immersiveworld;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import net.runelite.api.Client;
+import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.Model;
+import net.runelite.api.Perspective;
+import net.runelite.api.Point;
 import net.runelite.api.Renderable;
+import net.runelite.api.Scene;
+import net.runelite.api.Tile;
+import net.runelite.api.WallObject;
 import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.model.Jarvis;
 
 /** Stand-ins for the game's own things, for tests. */
 final class Fakes
@@ -98,6 +108,12 @@ final class Fakes
 	/** A flat piece of the world, this high; the game counts heights downwards. */
 	static WorldView flatWorld(int height)
 	{
+		return flatWorld(height, null);
+	}
+
+	/** The same, with things standing on it. */
+	static WorldView flatWorld(int height, Scene scene)
+	{
 		int[][][] heights = new int[SCENE_LEVELS][SCENE_TILES + 1][SCENE_TILES + 1];
 		for (int[][] level : heights)
 		{
@@ -114,6 +130,8 @@ final class Fakes
 		answers.put("getTileHeight", -height);
 		answers.put("contains", true);
 		answers.put("isTopLevel", true);
+		answers.put("getScene", scene);
+		answers.put("worldEntities", fake(IndexedObjectSet.class, Map.of("iterator", List.of().iterator())));
 		return fake(WorldView.class, answers);
 	}
 
@@ -165,6 +183,30 @@ final class Fakes
 		}
 		return fake(Model.class, Map.of("getVerticesX", xs, "getVerticesY", ys, "getVerticesZ", zs, "getVerticesCount",
 			count));
+	}
+
+	/** A tile with a wall on it, four tiles wide, facing south. Like the game's, its outline follows the camera. */
+	static Tile wall(Client client, WorldView world, int x, int y, int tall)
+	{
+		int wide = 2 * Ground.TILE_SIZE;
+		Model flat = shape(-wide, 0, 0, wide, 0, 0, -wide, tall, 0, wide, tall, 0);
+		Model model = fake(Model.class, Map.of("getVerticesX", flat.getVerticesX(), "getVerticesY",
+			flat.getVerticesY(), "getVerticesZ", flat.getVerticesZ(), "getVerticesCount", 4, "getFaceCount", 2,
+			"getFaceIndices1", IntStream.of(0, 1).toArray(), "getFaceIndices2", IntStream.of(1, 3).toArray(),
+			"getFaceIndices3", IntStream.of(2, 2).toArray(), "getModelHeight", tall));
+		int ground = world.getTileHeight(x, y, 0);
+		Map<String, Object> wall = new HashMap<>(Map.of("getRenderable1", model, "getLocalLocation",
+			new LocalPoint(x, y, WorldView.TOPLEVEL), "getX", x, "getY", y, "getZ", ground));
+		wall.put("getConvexHull", (Supplier<Object>) () ->
+		{
+			int[] across = new int[4];
+			int[] down = new int[4];
+			Perspective.modelToCanvas(client, world, 4, x, y, ground, 0, model.getVerticesX(), model.getVerticesZ(),
+				model.getVerticesY(), across, down);
+			return Jarvis.convexHull(across, down);
+		});
+		Point at = new Point(x / Ground.TILE_SIZE, y / Ground.TILE_SIZE);
+		return fake(Tile.class, Map.of("getWallObject", fake(WallObject.class, wall), "getSceneLocation", at));
 	}
 
 	/** An object with a model, that says it's this tall. */

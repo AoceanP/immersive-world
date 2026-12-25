@@ -323,7 +323,7 @@ final class Leaves
 				shadow = 7;
 				return;
 			}
-			size = field.between(3.6, 4.8);
+			size = field.between(2.8, 3.7);
 			drop = field.between(62, 84);
 			reach = field.between(10, 22);
 			light = 0.45;

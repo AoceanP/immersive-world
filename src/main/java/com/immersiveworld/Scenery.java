@@ -51,8 +51,8 @@ import net.runelite.api.coords.LocalPoint;
  * and sparks from fires, mist at fountains, and underground, spores from fungus and dust in torch light.
  * FUNCTION:
  * 1. refresh() looks at the objects within radius() once a game tick, names each one with sourceOf(), and
- *    keeps the trees, dead trees, fires, fountains and fungus as Spots with their centre and top. A tree named
- *    just "Tree" or "Pine tree" is checked by shapeOf(), since the game gives those names to bare trees too.
+ *    keeps the trees, dead trees, fires, fountains and fungus as Spots with their centre and top. Every living
+ *    tree is checked by shapeOf() and TreeKinds, since the game gives bare trees the same names.
  * 2. spawn() runs every frame and adds particles at each source's rate, from a random spot of that source.
  * WHY: The ground makes the world answer your steps; the scenery makes it move on its own. Reading the objects the
  * game already draws means every tree and torch in the game joins in, with no list of places.
@@ -82,8 +82,6 @@ class Scenery
 	private static final List<String> FUNGUS_WORDS = List.of("fungus", "fungi", "mushroom", "toadstool");
 	/** Names of trees that are dead whatever their model, checked before the skip words. */
 	private static final List<String> DEAD_TREE_NAMES = List.of("dead tree", "dying tree");
-	/** The one name the game gives to living and bare trees alike, so its model decides. */
-	private static final String PLAIN_TREE = "tree";
 	/** Trees the original look leaves alone, as their names don't end in "tree": "Pine", "Palm" and "Jungle palm". */
 	private static final String PINE_NAME = "pine";
 	private static final String PALM_NAME = "palm";
@@ -97,8 +95,10 @@ class Scenery
 	private static final String FALLS_WORD = "waterfall";
 	/** The height the game reports for a model it hasn't measured yet. It isn't a real height. */
 	static final int UNMEASURED_HEIGHT = 1000;
-	/** The least a pine with needles stands, in local units (a tile); lower ones are stumps with ferns around them. */
-	static final double STANDING_PINE = Ground.TILE_SIZE;
+	/** The least a tree with leaves stands, in local units (a tile); lower ones are stumps with ferns around them. */
+	static final double STANDING_TREE = Ground.TILE_SIZE;
+	/** Trees whose leaves are red or see-through blue, which the leaf colours don't cover. */
+	private static final List<String> COLOURED_TREES = List.of("maple", "crystal");
 
 	// Falling leaves.
 	/** Leaves per second for each tree nearby, and the most per second in all. */
@@ -157,8 +157,8 @@ class Scenery
 	static final int LEAF_HUE = 9;
 	/** The least saturation a leaf has; greyer faces are bark, ash or snow. */
 	static final int LEAF_SATURATION = 2;
-	/** The part of a tree's faces that must be leaves (a leaf texture, or a leaf hue) for it to count as alive. */
-	static final double LEAFY_SHARE = 0.03;
+	/** The part of the faces up in a tree that must be leaves (by texture or hue) for it to count as alive. */
+	static final double LEAFY_SHARE = 0.1;
 	/** A grey face this light is snow, and a bare tree with this part of its faces snowy is left alone. */
 	static final int SNOW_LIGHTNESS = 80;
 	static final double SNOW_SHARE = 0.15;
@@ -452,8 +452,8 @@ class Scenery
 	private final Client client;
 	// What each object name gives off, so the words are only matched once per name.
 	private final Map<String, Source> sources = new HashMap<>();
-	// What the model of each tree checked by its shape says it is, so each shape is only read once.
-	private final Map<Integer, Source> shapes = new HashMap<>();
+	// What the model of each tree says it is, by id and number of faces, so each shape is only read once.
+	private final Map<Long, Source> shapes = new HashMap<>();
 	// What the HD look measured of each object, so each model is only measured once.
 	private final Map<Integer, Measured> measured = new HashMap<>();
 	/** Whether each fountain runs with blood, by object id, and its water, by id, place and number of faces. */
@@ -925,7 +925,7 @@ class Scenery
 
 	/**
 	 * WHAT: Adds one object as a Spot, if it gives off anything.
-	 * FUNCTION: Reads the name showing now and asks sourceFor() what it gives off. If it's not NONE, builds a Spot at
+	 * FUNCTION: Asks sourceFor() what the object showing() now gives off. If it's not NONE, builds a Spot at
 	 * the object's centre, with its top from topOf(). A tree gets its leaf colours, a dead tree DRY_LEAF and ASH_LEAF
 	 * for its leaves, and a fountain its water and the colours of it; a fountain with none to read gives off
 	 * nothing. In the HD look, living pines and palms not named "tree" count too, and all get a Detail.
@@ -937,19 +937,17 @@ class Scenery
 	 */
 	void add(int id, LocalPoint at, Renderable model, int turn, List<Spot> spots)
 	{
-		if (at == null)
-		{
-			return;
-		}
-		String name = nameOf(id);
+		ObjectComposition showing = at == null ? null : showing(id);
+		String name = showing == null ? null : showing.getName();
 		if (name == null)
 		{
 			return;
 		}
-		Source source = sourceFor(name, id, model);
+		int kind = showing.getId();
+		Source source = sourceFor(name, kind, model);
 		if (source == Source.NONE && hdLook && isPineOrPalm(name))
 		{
-			source = pineOf(shapeFor(id, model), topOf(Source.TREE, model));
+			source = leafyOf(name, shapeFor(kind, model), topOf(Source.TREE, model));
 		}
 		if (source == Source.NONE)
 		{
@@ -984,7 +982,7 @@ class Scenery
 			colourB = blood ? BLOOD_DROP_COLOUR : Effects.SPLASH_COLOUR;
 		}
 		double top = topOf(source, model);
-		Detail detail = hdLook ? detailFor(id, source, name, model, top) : null;
+		Detail detail = hdLook ? detailFor(kind, source, name, model, top) : null;
 		Spot spot = new Spot(source, at.getX(), at.getY(), top, colourA, colourB, detail);
 		spot.water = water;
 		spots.add(spot);
@@ -1135,7 +1133,7 @@ class Scenery
 	/**
 	 * WHAT: The detail of one object, measured once.
 	 * FUNCTION: Returns what's cached for the id while its name and height are still the same; otherwise asks
-	 * Detail.of() and caches it. A model that isn't loaded yet isn't cached, so the next survey tries again.
+	 * Detail.of() (and TreeKinds) and caches it. A model not loaded yet isn't cached, so the next survey tries again.
 	 * WHY: Measuring walks every corner of a model, and a forest is surveyed every tick. Some objects change what
 	 * they show under one id, such as a tree in a farming patch, so the name and height are checked too.
 	 * PRE: Client thread; source and name aren't null; model may be null; top is above 0.
@@ -1151,7 +1149,8 @@ class Scenery
 			return known.detail;
 		}
 		Model mesh = meshOf(model);
-		Detail detail = Detail.of(source, name, mesh, top);
+		Detail named = Detail.of(source, name, mesh, top);
+		Detail detail = source == Source.TREE ? named.dropping(TreeKinds.lookOf(id, named.look)) : named;
 		if (mesh != null)
 		{
 			measured.put(id, new Measured(name, top, detail));
@@ -1182,12 +1181,12 @@ class Scenery
 	}
 
 	/**
-	 * WHAT: What one object gives off, by its name and, for some trees, its shape.
-	 * FUNCTION: Looks up what the name gives off (sorting it once per name). A plain "Tree" is then checked against
-	 * its model through shapeFor(), any tree with needles through pineOf(), and a dead tree under snow gives off
+	 * WHAT: What one object gives off, by its name and, for trees, its shape.
+	 * FUNCTION: Looks up what the name gives off (sorting it once per name). A living tree is then checked against
+	 * TreeKinds and, through shapeFor() and leafyOf(), its model, and a dead tree under snow gives off
 	 * nothing. A fireplace gives off nothing while it isn't lit.
 	 * WHY: The game gives living and bare trees the same names, and lit and cold fireplaces too, so the name alone
-	 * can't tell. Every kind of pine is checked, as a stonepine's bare trunk is an object of its own.
+	 * can't tell. Every kind of tree is checked, as leaves fell from bare oaks and willows too (World #6).
 	 * PRE: Client thread; name isn't null; model may be null.
 	 * POST: The source and shape caches may fill in.
 	 * RETURN: the source, or NONE
@@ -1201,17 +1200,13 @@ class Scenery
 		{
 			return Source.NONE;
 		}
-		if (source == Source.TREE && plain.equalsIgnoreCase(PLAIN_TREE))
-		{
-			return shapeFor(id, model);
-		}
 		if (source == Source.FIRE && plain.toLowerCase(Locale.ROOT).contains(HEARTH_WORD))
 		{
 			return isBurning(model) ? Source.FIRE : Source.NONE;
 		}
-		if (source == Source.TREE && Detail.hasNeedles(plain.toLowerCase(Locale.ROOT)))
+		if (source == Source.TREE)
 		{
-			return pineOf(shapeFor(id, model), topOf(source, model));
+			return TreeKinds.isBare(id) ? Source.NONE : leafyOf(plain, shapeFor(id, model), topOf(source, model));
 		}
 		return source == Source.DEAD_TREE && shapeFor(id, model) == Source.NONE ? Source.NONE : source;
 	}
@@ -1231,46 +1226,41 @@ class Scenery
 	}
 
 	/**
-	 * WHAT: What a tree with needles, a "Pine" or a "Palm" gives off.
-	 * FUNCTION: A TREE when its model has needles and stands at least STANDING_PINE tall, otherwise NONE.
-	 * WHY: Around the Chasm of Fire bare trunks and broken stumps are named "Pine tree" too, and leaves fell from
-	 * them. They're burnt wood in a living forest, not haunted trees, so they give off nothing, not even wisps.
-	 * PRE: shape is from shapeFor(); top is in local units.
+	 * WHAT: What a tree with a living tree's name gives off.
+	 * FUNCTION: A TREE when its model has leaves, or a name in COLOURED_TREES and could be read, and it stands at
+	 * least STANDING_TREE tall. Otherwise NONE.
+	 * WHY: Bare trunks and broken stumps are named "Tree" and "Pine tree" too, and leaves fell from them. They're not
+	 * all haunted, so they give off nothing, not even wisps.
+	 * PRE: name isn't null; shape is from shapeFor(), so null when it couldn't be read; top is in local units.
 	 * POST: Nothing changes.
 	 * RETURN: TREE or NONE
 	 * THROWS: Nothing.
 	 */
-	static Source pineOf(Source shape, double top)
+	static Source leafyOf(String name, Source shape, double top)
 	{
-		return shape == Source.TREE && top >= STANDING_PINE ? Source.TREE : Source.NONE;
+		String lower = name.toLowerCase(Locale.ROOT);
+		boolean leafy = shape == Source.TREE || shape != null && COLOURED_TREES.stream().anyMatch(lower::contains);
+		return leafy && top >= STANDING_TREE ? Source.TREE : Source.NONE;
 	}
 
 	/**
 	 * WHAT: What a tree object really is, read from its model once.
 	 * FUNCTION: Returns the cached answer for the id; otherwise reads the model through shapeOf() and caches it. A
-	 * model that isn't loaded yet, or has no face colours to read, counts as a TREE and isn't cached, so the next
-	 * survey tries again.
-	 * WHY: Reading every face of every tree each tick would be wasteful, and an object id always has one model.
+	 * model not loaded yet, or with no face colours to read, gives null and isn't cached, so it's read again next time.
+	 * WHY: Reading every face of every tree each tick would be wasteful. Its number of faces tells when it's another.
 	 * PRE: Client thread; model may be null.
 	 * POST: The shape cache may fill in.
-	 * RETURN: TREE, DEAD_TREE or NONE
+	 * RETURN: TREE, DEAD_TREE or NONE, or null when there's nothing to read
 	 * THROWS: Nothing.
 	 */
 	Source shapeFor(int id, Renderable model)
 	{
-		Source known = shapes.get(id);
-		if (known != null)
+		Model mesh = meshOf(model);
+		if (!hasColours(mesh))
 		{
-			return known;
+			return null;
 		}
-		Model mesh = model == null ? null : model.getModel();
-		if (mesh == null || mesh.getUnlitFaceColors() == null && mesh.getFaceColors1() == null)
-		{
-			return Source.TREE;
-		}
-		Source shape = shapeOf(mesh);
-		shapes.put(id, shape);
-		return shape;
+		return shapes.computeIfAbsent((long) id << Integer.SIZE | mesh.getFaceCount(), key -> shapeOf(mesh));
 	}
 
 	/**
@@ -1281,10 +1271,11 @@ class Scenery
 	 * faces leaves, it's a TREE; else with SNOW_SHARE snowy, it's NONE; else it's a DEAD_TREE. The game keeps the
 	 * unlit colours only while a GPU plugin asks for them; otherwise the lit colours are read instead, which keep
 	 * their hue and saturation, but lighting changes their lightness, so snow isn't looked for then.
+	 * Only faces above Detail.LEAVES_FROM of its height count for the leaves.
 	 * WHY: The game names many bare trees, such as the Wilderness's, just "Tree". Their models are all brown or
 	 * grey bark with no leaf texture, while every living "Tree" has a textured or green canopy (checked against
 	 * the game's own models). A snowy bare tree shouldn't drop leaves or wisps. Falling back to the lit colours
-	 * means the CPU renderer finds bare trees too.
+	 * means the CPU renderer finds bare trees too. Ferns at a bare tree's foot aren't its leaves.
 	 * PRE: None; mesh may be null.
 	 * POST: Nothing changes.
 	 * RETURN: TREE, DEAD_TREE or NONE; TREE when there's no model, no colours or nothing it draws
@@ -1302,6 +1293,8 @@ class Scenery
 		byte[] clear = mesh.getFaceTransparencies();
 		short[] textures = mesh.getFaceTextures();
 		int count = Math.min(mesh.getFaceCount(), unlit != null ? unlit.length : lit.length);
+		double branches = meshHeight(mesh) * Detail.LEAVES_FROM;
+		int high = 0;
 		int drawn = 0;
 		int leafy = 0;
 		int snowy = 0;
@@ -1314,9 +1307,11 @@ class Scenery
 				continue;
 			}
 			drawn++;
+			boolean up = topOfFace(mesh, face) >= branches;
+			high += up ? 1 : 0;
 			if (textures != null && face < textures.length && textures[face] != NO_TEXTURE)
 			{
-				leafy++;
+				leafy += up ? 1 : 0;
 				continue;
 			}
 			int hsl = unlit != null ? unlit[face] : lit[face];
@@ -1324,18 +1319,29 @@ class Scenery
 			int saturation = (hsl >> SATURATION_SHIFT) & SATURATION_MASK;
 			if (saturation >= LEAF_SATURATION && hue >= LEAF_HUE)
 			{
-				leafy++;
+				leafy += up ? 1 : 0;
 			}
 			else if (unlit != null && saturation < LEAF_SATURATION && (hsl & LIGHTNESS_MASK) >= SNOW_LIGHTNESS)
 			{
 				snowy++;
 			}
 		}
-		if (drawn == 0 || leafy >= drawn * LEAFY_SHARE)
+		if (drawn == 0 || leafy >= high * LEAFY_SHARE && leafy > 0)
 		{
 			return Source.TREE;
 		}
 		return snowy >= drawn * SNOW_SHARE ? Source.NONE : Source.DEAD_TREE;
+	}
+
+	/** How high the highest corner of a face is, or 0 when the model has no corners to read. */
+	static double topOfFace(Model mesh, int face)
+	{
+		float[] ys = mesh.getVerticesY();
+		int[] first = mesh.getFaceIndices1();
+		int[] second = mesh.getFaceIndices2();
+		int[] third = mesh.getFaceIndices3();
+		return ys == null || first == null || second == null || third == null ? 0
+			: -Math.min(ys[first[face]], Math.min(ys[second[face]], ys[third[face]]));
 	}
 
 	/**
@@ -1371,28 +1377,19 @@ class Scenery
 	}
 
 	/**
-	 * WHAT: The name of an object, following a changing object to what it shows right now.
+	 * WHAT: What an object is right now, following a changing object to what it shows.
 	 * FUNCTION: Reads the object's definition; if it has impostors (it changes with quest or farming progress),
-	 * reads the one showing now.
-	 * WHY: A grown tree in a farming patch is an impostor of the patch.
+	 * gives the one showing now.
+	 * WHY: A grown tree in a farming patch is an impostor of the patch, with its own name and id.
 	 * PRE: Client thread.
 	 * POST: Nothing changes.
-	 * RETURN: the name, or null if there's no definition or no impostor is showing
+	 * RETURN: the definition, or null if there's none or no impostor is showing
 	 * THROWS: Nothing.
 	 */
-	private String nameOf(int id)
+	private ObjectComposition showing(int id)
 	{
 		ObjectComposition definition = client.getObjectDefinition(id);
-		if (definition == null)
-		{
-			return null;
-		}
-		if (definition.getImpostorIds() != null)
-		{
-			ObjectComposition showing = definition.getImpostor();
-			return showing == null ? null : showing.getName();
-		}
-		return definition.getName();
+		return definition == null || definition.getImpostorIds() == null ? definition : definition.getImpostor();
 	}
 
 	/**

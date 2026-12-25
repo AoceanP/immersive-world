@@ -276,6 +276,45 @@ public class ObjectFixesTest
 		}
 	}
 
+	/** Trees whose bark is as green as leaves drop nothing, and firs called "Tree" drop needles. */
+	@Test
+	public void oddTreesAreKnown()
+	{
+		Scenery scenery = new Scenery(null);
+		Model green = SceneryTest.leafyModel();
+		assertEquals(Scenery.Source.TREE, scenery.sourceFor("Tree", 1276, green));
+		assertEquals("a bare trunk", Scenery.Source.NONE, scenery.sourceFor("Tree", 4053, green));
+		assertEquals("a pink plant", Scenery.Source.NONE, scenery.sourceFor("Tropical tree", 57812, green));
+		assertEquals(TreeLook.PINE, detail(3879, "Tree"));
+		assertEquals(TreeLook.PINE, detail(48353, "Strangled Tree"));
+		assertEquals(TreeLook.TREE, detail(57518, "Tropical tree"));
+	}
+
+	/** A tree that changes, as in a farm patch, goes by what it shows now, not by the patch. */
+	@Test
+	public void changingTreesGoByWhatTheyShow()
+	{
+		Map<String, Object> shown = new HashMap<>(Map.of("getName", "Tree", "getId", 46328));
+		Map<String, Object> patch = Map.of("getName", "Patch", "getId", 46434, "getImpostorIds", new int[1],
+			"getImpostor", Fakes.fake(ObjectComposition.class, shown));
+		Scenery scenery = new Scenery(Fakes.client(Map.of("getObjectDefinition",
+			Fakes.fake(ObjectComposition.class, patch))));
+		scenery.setHdLook(true);
+		List<Scenery.Spot> spots = new ArrayList<>();
+		LocalPoint here = new LocalPoint(64, 64, -1);
+		scenery.add(46434, here, SceneryTest.leafyModel(), 0, spots);
+		assertEquals(TreeLook.PINE, spots.get(0).detail.look);
+		shown.put("getId", 4053);
+		scenery.add(46434, here, SceneryTest.leafyModel(), 0, spots);
+		assertEquals("now it's bare", 1, spots.size());
+	}
+
+	/** What a tree drops. */
+	private static TreeLook detail(int id, String name)
+	{
+		return new Scenery(null).detailFor(id, Scenery.Source.TREE, name, null, 300).look;
+	}
+
 	/** Blood is told from water by the model, and red flowers beside a waterfall don't count. */
 	@Test
 	public void bloodIsTold()

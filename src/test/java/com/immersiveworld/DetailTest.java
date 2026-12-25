@@ -127,11 +127,11 @@ public class DetailTest
 		double broken = Scenery.topOf(Scenery.Source.TREE,
 			Fakes.standing(Fakes.shape(20, 0, 0, 10, STUMP_HEIGHT, 0), Scenery.UNMEASURED_HEIGHT));
 		assertEquals(STUMP_HEIGHT, broken, EXACT_MATCH);
-		assertEquals(Scenery.Source.NONE, Scenery.pineOf(Scenery.Source.TREE, broken));
+		assertEquals(Scenery.Source.NONE, Scenery.leafyOf("Pine tree", Scenery.Source.TREE, broken));
 		double living = Scenery.topOf(Scenery.Source.TREE,
 			Fakes.standing(Fakes.shape(20, 0, 0, 10, PINE_HEIGHT, 0), Scenery.UNMEASURED_HEIGHT));
 		assertEquals(PINE_HEIGHT, living, EXACT_MATCH);
-		assertEquals(Scenery.Source.TREE, Scenery.pineOf(Scenery.Source.TREE, living));
+		assertEquals(Scenery.Source.TREE, Scenery.leafyOf("Pine tree", Scenery.Source.TREE, living));
 		assertEquals("with nothing to measure, the usual height is used", Scenery.TREE_TOP,
 			Scenery.topOf(Scenery.Source.TREE, Fakes.standing(Fakes.shape(), Scenery.UNMEASURED_HEIGHT)), EXACT_MATCH);
 		assertEquals("what it says never counts over its shape", STUMP_HEIGHT,

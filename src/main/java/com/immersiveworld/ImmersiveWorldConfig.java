@@ -610,9 +610,8 @@ public interface ImmersiveWorldConfig extends Config
 
 	/**
 	 * WHAT: Whether dead trees are haunted.
-	 * FUNCTION: On by default. Pale will-o'-wisps wander round dead and bare trees, a few dry grey leaves fall and
-	 * cold mist hugs the ground at their roots. Bare trees the game names just "Tree", such as the Wilderness's, are
-	 * found by their shape and no longer drop green leaves.
+	 * FUNCTION: On by default. Pale will-o'-wisps wander round dead trees, a few dry grey leaves fall and cold
+	 * mist hugs the ground at their roots.
 	 * WHY: Dead trees did nothing, or shed green leaves, which looked wrong in the Wilderness.
 	 * PRE: None.
 	 * POST: Nothing changes.
